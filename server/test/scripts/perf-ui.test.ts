@@ -95,7 +95,7 @@ describe('perf:ui: options and scenarios', () => {
     const buysByPrice = expectedPage(snapshot, { ...DEFAULT_VIEW, filter: 'Side Buy', sort: { field: 'price', direction: 'asc' }, page: 1, pageSize: 25 })
 
     expect(page2).toMatchObject({ rows: 25, position: 'Page 2 of 6', matched: 150 })
-    expect(page2.sha256).toBe(createHash('sha256').update(ordered.slice(25, 50).map((t) => `${t.symbol}|${t.side}|${t.executedAt}`).join('\n')).digest('hex'))
+    expect(page2.sha256).toBe(createHash('sha256').update(ordered.slice(25, 50).map((t) => `${t.symbol}|${t.side}|${t.executedAt ?? ''}`).join('\n')).digest('hex'))
     expect(buysByPrice).toMatchObject({ rows: Math.min(25, buys), position: `Page 1 of ${String(Math.ceil(buys / 25))}`, matched: buys })
   }, 30_000)
 

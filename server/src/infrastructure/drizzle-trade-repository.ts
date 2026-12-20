@@ -4,7 +4,7 @@ import type { TradeRepository } from '../application/ports.ts'
 import { Dec, decimalText } from '../domain/decimal.ts'
 import { positionAfterTrade } from '../domain/position.ts'
 import { parseTimestamp, type UtcTimestamp } from '../domain/timestamp.ts'
-import { pageWindow, type SortDirection, type TradeFilter, type TradeSortField } from '../domain/trade-query.ts'
+import { compareListOrder, pageWindow, type SortDirection, type TradeFilter, type TradeSort, type TradeSortField } from '../domain/trade-query.ts'
 import type { NewTrade, Trade } from '../domain/trade.ts'
 import type { Database } from './database/connection.ts'
 import { trades, type NewTradeRow, type TradeRow } from './database/schema.ts'
@@ -25,10 +25,10 @@ const TRADE_COLUMNS = {
 type StoredTrade = Pick<TradeRow, keyof typeof TRADE_COLUMNS>
 
 /**
- * The rows this repository serves: Executed trades. Pending trades, cancelled originals and
- * cancellation rows (always Cancelled) belong to the trade lifecycle (drizzle-lifecycle-repository.ts),
- * which the API does not serve yet; so every list, page, count and position history here is of
- * Executed trades only, exactly the rows every trade was before the lifecycle columns existed.
+ * The rows this repository serves: Executed trades. The API is composed with the lifecycle
+ * repository (drizzle-lifecycle-repository.ts), which lists every logical trade and records
+ * executions and cancellations. This repository remains the Executed-only reader: lists, pages,
+ * counts and position history of Executed trades, as every trade was before the lifecycle columns.
  */
 // A fixed literal, never input: SQLite matches it to the partial indexes on Executed trades
 // (schema.ts), which a bound parameter would not let it prove applicable.
@@ -43,7 +43,27 @@ const SORT_COLUMNS = {
   symbol: trades.symbol,
   quantity: trades.quantityKey,
   price: trades.priceKey,
+  side: trades.side,
+  status: trades.status,
+  createdAt: trades.createdAt,
+  updatedAt: trades.updatedAt,
+  bookingSequence: trades.bookingSequence,
+  id: trades.id,
 } as const
+
+/** Notional is quantity × price, which is not a stored column: those pages are sorted in memory. */
+export const isMemorySort = (field: TradeSortField): field is 'notional' => field === 'notional'
+
+/**
+ * Orders trades by notional, then execution time and booking sequence, the same order as
+ * compareTrades. Each notional is computed once.
+ */
+function sortTradesByNotional(list: Trade[], sort: TradeSort): Trade[] {
+  const keyed = list.map((trade) => ({ trade, notional: trade.quantity.times(trade.price) }))
+  const sign = sort.direction === 'asc' ? 1 : -1
+  keyed.sort((left, right) => sign * (left.notional.comparedTo(right.notional) || compareListOrder(left.trade, right.trade)))
+  return keyed.map((item) => item.trade)
+}
 
 /**
  * TradeRepository on SQLite through Drizzle. Rows never leave this module: callers see domain
@@ -77,6 +97,10 @@ export function createDrizzleTradeRepository(db: Database): TradeRepository {
     },
 
     list({ filter, sort }) {
+      if (isMemorySort(sort.field)) {
+        return settle(() =>
+          sortTradesByNotional(db.select(TRADE_COLUMNS).from(trades).where(matching(filter)).all().map(toTrade), sort))
+      }
       // Every match is read, so walking a scattered index would look up every trade one by one.
       const useSortIndex = !scatteredIndexWalk(sort.field, filter)
       return settle(() =>
@@ -96,6 +120,11 @@ export function createDrizzleTradeRepository(db: Database): TradeRepository {
           const totalCount = tx.select({ count: count() }).from(trades).where(where).get()?.count ?? 0
           const window = pageWindow(page, totalCount)
           if (window === undefined) return { trades: [], totalCount }
+
+          if (isMemorySort(sort.field)) {
+            const matched = sortTradesByNotional(tx.select(TRADE_COLUMNS).from(trades).where(where).all().map(toTrade), sort)
+            return { trades: matched.slice(window.offset, window.offset + window.limit), totalCount }
+          }
 
           const plan = planPageRead(window, totalCount, sort.field, filter, () => tx.select({ count: count() }).from(trades).where(EXECUTED).get()?.count ?? 0)
           const direction = plan.fromEnd ? (sort.direction === 'asc' ? 'desc' : 'asc') : sort.direction
@@ -118,6 +147,7 @@ export function createDrizzleTradeRepository(db: Database): TradeRepository {
  * index to produce it, so it reads the matching rows another way and sorts them.
  */
 export function ordering(field: TradeSortField, direction: SortDirection, useSortIndex: boolean): SQL[] {
+  if (isMemorySort(field)) throw new Error('Notional is sorted in memory, not in SQL.')
   const order = direction === 'asc' ? sql`asc` : sql`desc`
   const columns = [...new Set([SORT_COLUMNS[field], trades.executedAt, trades.bookingSequence])]
   return columns.map((column, index) => index === 0 && !useSortIndex ? sql`+${column} ${order}` : sql`${column} ${order}`)

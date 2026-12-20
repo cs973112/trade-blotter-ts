@@ -174,7 +174,7 @@ describe('failure detection: real copies of the client (M6 Phase 2)', () => {
     id: 'client-probe', rule: 'probe', workspace: 'client', file: 'src/lib/cancellation.ts',
     find: "export function isExecutable(trade: Pick<Trade, 'status' | 'originalTradeId'>): boolean {\n  return trade.status === 'Pending' && trade.originalTradeId === null",
     replace: "export function isExecutable(trade: Pick<Trade, 'status' | 'originalTradeId'>): boolean {\n  return trade.originalTradeId === null",
-    tests: ['test/lifecycle.test.ts'], expectFailing: /Execute and Cancel only on Pending trades/,
+    tests: ['test/lifecycle.test.ts'], expectFailing: /Execute and Cancel only in a Pending trade's dialog/,
   }
   const detect = async (check: FailureCheck) => {
     const [result] = await runFailureDetection({ runId: `test-${String(Date.now())}`, evidenceDir: evidence, checks: [check] })
@@ -187,7 +187,7 @@ describe('failure detection: real copies of the client (M6 Phase 2)', () => {
     const result = await detect(base)
 
     expect(result.status, result.detail).toBe('PASS')
-    expect(result.detail).toMatch(/^Control \d+ passed; after the change \d+ test\(s\) failed on an assertion: .*Execute and Cancel only on Pending trades/)
+    expect(result.detail).toMatch(/^Control \d+ passed; after the change \d+ test\(s\) failed on an assertion: .*Execute and Cancel only in a Pending trade's dialog/)
     expect(JSON.parse(readFileSync(join(evidence, 'client-probe', 'control.json'), 'utf8'))).toMatchObject({ numFailedTests: 0 })
     expect(readFileSync(join(evidence, 'client-probe', 'change.txt'), 'utf8')).toContain('src/lib/cancellation.ts')
     expect(clientSource()).toBe(before)
@@ -197,7 +197,7 @@ describe('failure detection: real copies of the client (M6 Phase 2)', () => {
   it('fails, without counting detection, when a Vue template no longer type-checks', async () => {
     const result = await detect({
       ...base, id: 'client-template-error', file: 'src/components/PositionsPanel.vue',
-      find: '{{ formatDecimal(position.executedNetQuantity) }}', replace: '{{ formatDecimal(position.noSuchField) }}',
+      find: '<DecimalValue :value="position.executedNetQuantity" :show-exact="showExact" />', replace: '<DecimalValue :value="position.noSuchField" :show-exact="showExact" />',
     })
 
     expect(result.status).toBe('FAIL')

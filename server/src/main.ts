@@ -1,8 +1,8 @@
-import { detectPlatformFeatures, platformProblems, unsupportedPlatformMessage } from './platform.ts'
+import { runtimeProblems, unsupportedPlatformMessage } from './platform.ts'
 
 // Composition root. The runtime check runs before anything that imports node:sqlite is loaded,
 // which is why the rest of the application is imported dynamically.
-const problems = platformProblems(detectPlatformFeatures())
+const problems = runtimeProblems()
 
 if (problems.length > 0) {
   console.error(unsupportedPlatformMessage(problems))

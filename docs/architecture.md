@@ -6,11 +6,16 @@ business rules, the numeric and timestamp policies, persistence, error handling 
 scenario catalogue in `server/test/scenarios/` encodes the rules below as test
 data; where the two disagree, fix one of them deliberately.
 
+Milestone labels in dated records (`M5` Status column, `M6 Phase 2` hiding Pending nets, `M7`
+Pending-first booking) are the former engineering names. The product roadmap in
+[docs/roadmap.md](roadmap.md) re-baselines those numbers: M5 is UI Usability, M6 is
+Authentication, M7 is User Management.
+
 ## Technology
 
 | Concern | Choice |
 | --- | --- |
-| Runtime | Node.js 22.21.0 exactly (npm 10.9.4, SQLite 3.50.4; `engines` and `.nvmrc`: `22.21.0`), the one supported and verified version; ES modules |
+| Runtime | Node.js >=22.13.0 <23, verified on 22.21.0 and 22.23.5 (npm 10.9.4 / 10.9.9, SQLite 3.50.4 / 3.54.1; `engines`: `>=22.13.0 <23`; `.nvmrc`: `22.21.0`); ES modules |
 | Language | TypeScript, strict, erasable syntax only (Node runs sources directly in development) |
 | HTTP | Fastify 5 |
 | Schemas and API docs | TypeBox, `@fastify/swagger` (OpenAPI 3.1), `@fastify/swagger-ui` |
@@ -21,15 +26,21 @@ data; where the two disagree, fix one of them deliberately.
 | Frontend | Vue 3, Pinia, Vite (`client/`, an npm workspace); Vitest with Vue Test Utils and jsdom |
 | Lint | ESLint with `typescript-eslint` strict type-checked rules, `eslint-plugin-vue`, plus layer import rules |
 
-`server/src/platform.ts` checks at startup that the runtime provides `node:sqlite`,
-`JSON.rawJSON` and the `JSON.parse` reviver's `context.source`, and refuses to start otherwise.
-It checks features, not the version number. The version policy is separate: `SUPPORTED_NODE_VERSIONS`
-(`22.21.0`, one exact version) is what every `engines` field, `package-lock.json` and `.nvmrc` must
-hold (a test compares them), and `review:01` judges the running version against it with
-`nodeVersionVerdict` in `server/scripts/review-steps.ts`: PASS on 22.21.0 (`VERIFIED_NODE_VERSIONS`),
-FAIL on every other version. `SUPPORTED_NPM_VERSION` (10.9.4) and `SUPPORTED_SQLITE_VERSION` (3.50.4)
-record what 22.21.0 bundles; the documentation checks compare the documents with them. Until
-2026-11-20 the policy was `^22.21.0`, with 22.23.1 verified as well.
+`server/src/platform.ts` is the runtime gate for startup, `db:migrate`, the project's Node.js
+scripts and, through `require-runtime.ts`, every npm command. Tools that start with
+`--import ./server/scripts/require-runtime.ts` refuse an unsupported runtime before they load
+`node:sqlite`. A CLI tool started as `node scripts/<tool>.ts` without `--import` runs the same
+check in its entry file, then loads the tool, so `node:sqlite` is still not imported first.
+It refuses a Node.js version outside `>=22.13.0 <23`, and it refuses a
+runtime that lacks `node:sqlite`, `JSON.rawJSON` or the `JSON.parse` reviver's `context.source`.
+Every `engines` field and `package-lock.json` hold that range; `.nvmrc` holds 22.21.0 (a test
+compares them). On a supported runtime, `review:01` judges the running version with the same
+`nodeVersionVerdict`: PASS on a 22.x release in the range. An unsupported Node.js never reaches
+that report: `npm run review:01` exits with the startup refusal. The verified releases remain
+`SUPPORTED_NODE_VERSIONS` (`22.21.0` and `22.23.5`); each records the npm and SQLite it bundles,
+and the documentation checks compare the documents with them. Until 2026-11-20 the policy was
+`^22.21.0`, with 22.23.1 verified as well; from 2026-11-20 to this change only the two verified
+releases were supported.
 
 ## Layers
 
@@ -55,7 +66,7 @@ flowchart TB
 
     subgraph APPLICATION["server/src/application/"]
         SERVICES["Application services<br/>createTradeService, createPositionService"]
-        PORTS["Application repository interfaces<br/>TradeRepository, Clock, IdGenerator"]
+        PORTS["Application repository interfaces<br/>LifecycleTradeRepository, Clock, IdGenerator"]
     end
 
     subgraph DOMAIN["server/src/domain/ · pure, no outgoing dependencies"]
@@ -63,7 +74,7 @@ flowchart TB
     end
 
     subgraph INFRASTRUCTURE["server/src/infrastructure/"]
-        REPO["Infrastructure repository implementation<br/>Drizzle trade repository"]
+        REPO["Infrastructure repository implementation<br/>Drizzle lifecycle repository"]
         ORM["Drizzle ORM<br/>schema, migrations"]
     end
 
@@ -96,12 +107,12 @@ factories.
 
 | Layer | Responsibility | May import | Must not import |
 | --- | --- | --- | --- |
-| **Domain** (`domain/`) | Business types (`Trade`, `TradeSide`, `Position`), trade validation and normalisation, the decimal policy, symbols, timestamps, trade order and position calculation. Pure functions: no I/O, no clock, no randomness. | Other domain modules, `decimal.js` | Everything else, including `node:` modules |
-| **Application** (`application/`) | Use cases: create a trade, list trades, list positions. Reads the clock once per trade, asks for an id, calls the domain, stores through the repository interface. Declares the interfaces it needs (`ports.ts`) and its one error type. | Application and domain modules | Fastify, Drizzle, SQLite, Vue, `api/`, `infrastructure/` |
+| **Domain** (`domain/`) | Business types (`Trade`, `TradeSide`, `LifecycleTrade`, `Position`), trade validation and normalisation, the decimal policy, symbols, timestamps, trade order, the lifecycle rules and position calculation. Pure functions: no I/O, no clock, no randomness. | Other domain modules, `decimal.js` | Everything else, including `node:` modules |
+| **Application** (`application/`) | Use cases: book a Pending trade, execute, cancel, list logical trades, list positions, read the audit trail. Reads the clock once per operation, asks for an id, calls the domain, stores through the repository interface. Declares the interfaces it needs (`ports.ts`) and its error types. | Application and domain modules | Fastify, Drizzle, SQLite, Vue, `api/`, `infrastructure/` |
 | **API** (`api/`) | Fastify routes, TypeBox schemas, lossless JSON, mapping service results and errors to HTTP, OpenAPI. Holds no business rules. | Application, domain | Drizzle, SQLite, `infrastructure/` |
-| **Infrastructure** (`infrastructure/`) | Drizzle schema and migrations, the SQLite connection, the Drizzle `TradeRepository`, the system clock, the UUID generator. Converts between rows and domain types. | Application interfaces, domain, Drizzle, `node:sqlite` | Fastify, `api/` |
+| **Infrastructure** (`infrastructure/`) | Drizzle schema and migrations, the SQLite connection, the Drizzle `LifecycleTradeRepository`, the system clock, the UUID generator. Converts between rows and domain types. | Application interfaces, domain, Drizzle, `node:sqlite` | Fastify, `api/` |
 | **Composition root** (`main.ts`) | Reads configuration, opens the database, applies migrations, builds every dependency and passes it in. | Everything | |
-| **Presentation** (`client/`) | Vue components, two Pinia stores and a typed HTTP client. Collects trades and displays what the API returns; its checks exist for usability only, and it never calculates positions. | Vue, Pinia, its own modules; the HTTP contract | Server code, Node built-ins, server libraries |
+| **Presentation** (`client/`) | Vue components, Pinia stores and a typed HTTP client. Collects trades and displays what the API returns; its checks exist for usability only, and it never calculates positions. | Vue, Pinia, its own modules; the HTTP contract | Server code, Node built-ins, server libraries |
 
 The rules for every server layer are enforced twice: by ESLint `no-restricted-imports` (one
 rule per folder in `eslint.config.js`), and by `server/test/architecture/layers.test.ts`, which
@@ -118,8 +129,10 @@ server/
   drizzle.config.ts                drizzle-kit configuration (schema path, output folder)
   drizzle/                         generated migrations, committed and reviewed: create_trades, exact_decimal_sort_keys
   scripts/                         tools run with npm: app:start/stop/status, db:seed/clear, perf:api/ui, check:ui, review:01-07,
-                                   check:all, check:docs, check:failures
-                                   (browser.ts finds a browser; seed-data.ts makes dataset version 2; review-run.ts tracks runs;
+                                   check:fast, check:all, check:docs, check:failures
+                                   (require-runtime.ts is the --import gate before those tools load; a tool started without
+                                   --import still refuses an unsupported runtime in its own entry file; browser.ts finds a browser;
+                                   seed-data.ts makes dataset version 3; review-run.ts tracks runs;
                                    check-all.ts runs every verification, in a worker (check-all-worker.ts) that a supervisor
                                    (check-all-supervisor.ts) starts and watches, from check-all-main.ts; failure-detection.ts and
                                    docs-check.ts are two of them)
@@ -127,26 +140,29 @@ server/
     main.ts                        composition root
     migrate.ts                     the db:migrate command
     config.ts                      environment configuration
-    platform.ts                    runtime feature check
+    platform.ts                    runtime version and feature check
     server.ts                      createServer (composition: database, migrations, services, app) and startServer
     domain/
       decimal.ts                   decimal policy, canonical text, decimal input rules
       symbol.ts                    normaliseSymbol, compareSymbols
       timestamp.ts                 UtcTimestamp, parseTimestamp, toUtcTimestamp
       trade.ts                     Trade, TradeSide, validateTradeRequest, createTrade, notional, trade order
+      trade-status.ts              LifecycleTrade, ListedTrade, book, execute and cancel
       trade-query.ts               TradeFilter, TradeSort, validateTradeQuery, validateTradePageQuery, pageWindow, compareTrades
       position.ts                  Position, applyTrade, calculatePositions
+      position-summary.ts          calculateStatusPositions: listed positions, Executed and Pending nets
     application/
-      ports.ts                     TradeRepository, Clock, IdGenerator
+      ports.ts                     LifecycleTradeRepository, TradeRepository, Clock, IdGenerator
       errors.ts                    TradeValidationError, TradeQueryValidationError
-      trade-service.ts             createTradeService: createTrade, listTrades, listTradePage
+      trade-service.ts             createTradeService: createTrade, listTrades, listTradePage, execute, cancel, audit
       position-service.ts          createPositionService: listPositions
     infrastructure/
       database/
         schema.ts                  Drizzle table definition, with the exact sort-key columns and indexes
         connection.ts              openDatabase(path): node:sqlite client, pragmas, Drizzle instance
         migrate.ts                 applyMigrations(db)
-      drizzle-trade-repository.ts  createDrizzleTradeRepository(db): TradeRepository; SQL order, paging, planPageRead
+      drizzle-lifecycle-repository.ts  createDrizzleLifecycleRepository(db): LifecycleTradeRepository
+      drizzle-trade-repository.ts  createDrizzleTradeRepository(db): Executed-only TradeRepository; SQL order, paging, planPageRead
       system-clock.ts              Clock backed by Date
       uuid-generator.ts            IdGenerator backed by crypto.randomUUID
     api/
@@ -166,7 +182,7 @@ server/
     platform/                      runtime capability tests
     scenarios/                     scenario catalogue and its oracle checks
     infrastructure/                repository, sort order and paging, constraints, migrations, db:migrate, schema drift
-    support/                       rational oracle, in-memory repository, fixed clock, test databases
+    support/                       rational oracle, in-memory repositories, fixed clock, test databases
     api/                           the whole application through app.inject(): catalogue, endpoints, pages, OpenAPI, startup
     scripts/                       the tools: process manager, seeding, benchmarks, process probe, reviewer workflow
     isolation/                     test databases stay in the temp folder and out of the repository
@@ -186,6 +202,9 @@ client/                            Vue app (npm workspace)
       blotter.ts                   the trade list's page, filters, sort, page and page size; positions; booking and refreshes
       details.ts                   the chosen position and one page of its trades (symbolMatch=exact), its sort, page and size
       list-state.ts                loading, loaded and error state shared by both stores
+      trade-dialog.ts              the open Trade Details popup, its opener and the context it was opened from
+      execution.ts                 Execute confirmation, in-flight state and the last result
+      cancellation.ts              Cancel confirmation, the reason, in-flight state and the last result
     lib/
       decimal-text.ts              checking typed decimals; grouping digits; formatDecimalPlaces and formatMoney (2 places, half to even)
       column-widths.ts             resizable columns: widths, least widths, keys and pointer, scroll-bar room
@@ -194,20 +213,34 @@ client/                            Vue app (npm workspace)
       timestamps.ts                local date and time to RFC 3339; UTC to local display
       local-dates.ts               local calendar date to the UTC start and end of that day
       trade-filters.ts             filter controls to query parameters; header sort rule and labels; page sizes; booked-trade filter match
+      date-filter.ts               whether a date field is finished, including while a key is still being typed
+      symbol-search.ts             contains or exact symbol matching for the Positions grids
+      position-sort.ts             sorting positions by symbol, direction, Executed net or average cost; ties keep A-to-Z symbol order
+      copy-id.ts                   clipboard write of a complete id, with success only when the write succeeded
+      copy-state.ts                which copy control last succeeded, so the others clear
+      decimal-compare.ts           exact comparison of decimal text
+      positions.ts                 direction labels for listed positions
+      audit.ts                     one audit entry as the Trade Details dialog reads it
+      cancellation.ts              the cancellation reason, checked as the server checks it
     components/
       TradeForm.vue                trade entry and validation feedback (Trading)
       PositionsPanel.vue           the Positions grid (Trading), and the master grid of Positions & Trade Details (selectable)
       PositionDetails.vue          Positions & Trade Details: master beside details, stacked when narrow
       TradeDetailsPanel.vue        the chosen position's summary and its trades, paged and sorted on the server
-      TradeBlotter.vue             Trade History: trade table with sortable headers, its filters and both pagers
-      TradeFilters.vue             symbol, side and date range controls; Apply and Clear
+      TradeBlotter.vue             Trade History: resizable columns, sortable headers, its filters and both pagers
+      TradeFilters.vue             symbol, Exact symbol, side and date range; filters apply automatically; Clear All Filters
+      CopyTradeId.vue              copies a complete trade or cancellation-record id
+      TradeDialog.vue              one Trade Details popup: the trade, audit history, Execute and Cancel
+      CancelTradeDialog.vue        cancellation reason and confirmation
       TradePager.vue               Previous, Next, page position, range and page size, for either list
       SortButton.vue               a sortable column header
       ColumnResizer.vue            a column's resize handle
       ColumnChooser.vue            the Columns control
       ExactValuesToggle.vue        the Exact values checkbox
+      DecimalValue.vue             a quantity or net to its exact digits, with grouping
       MoneyValue.vue               a price, notional or average cost to 2 places, with its exact value
       LocalTimestamp.vue           one timestamp in local time
+      StatusBadge.vue              Pending, Executed or Cancelled
     styles.css                     layout and theme
   test/                            Vitest: lib, API client, components, tabs, grids, master-detail, exact values, app, boundaries
 docs/
@@ -218,41 +251,39 @@ docs/
 The application owns the interface; infrastructure implements it. Services never see Drizzle.
 
 ```ts
-// application/ports.ts
-export interface TradeRepository {
-  /**
-   * Stores a new trade and returns it with the booking sequence the store assigned. Atomic: checks
-   * the trade against its symbol's stored history with positionAfterTrade and inserts it only if
-   * that passes. Rejects with PositionLimitError, storing nothing, otherwise.
-   */
-  add(trade: NewTrade): Promise<Trade>
-  /**
-   * Stored trades in trade order: executedAt ascending, then booking sequence ascending. With no
-   * filter, every stored trade; otherwise only those matching every member given. Reads only.
-   * Positions and the position check use it: they always need the whole history.
-   */
-  listInTradeOrder(filter?: TradeFilter): Promise<readonly Trade[]>
-  /** Trades matching the query's filter, in its sort order: exactly the order compareTrades defines. Reads only. */
-  list(query: TradeQuery): Promise<readonly Trade[]>
-  /**
-   * One page of what `list` returns, and the number of matching trades, both read from the same
-   * state of the store. A page past the last has no trades. Reads only.
-   */
-  listPage(query: TradeQuery, page: PageRequest): Promise<{ trades: readonly Trade[]; totalCount: number }>
+// application/ports.ts (abridged)
+export interface LifecycleTradeRepository {
+  /** Stores a booking and returns it with its booking sequence. Atomic: checks the projected position, then inserts. */
+  book(trade: NewLifecycleTrade): Promise<LifecycleTrade>
+  cancel(tradeId: string, request: { readonly reason?: unknown }, assigned: { readonly id: string; readonly now: UtcTimestamp }): Promise<StoredCancellation>
+  execute(tradeId: string, now: () => UtcTimestamp): Promise<StoredExecution>
+  get(tradeId: string): Promise<LifecycleTrade | undefined>
+  listAll(): Promise<readonly LifecycleTrade[]>
+  /** Logical trades matching the query, in its sort order: every row but the cancellation rows. */
+  list(query: TradeQuery): Promise<readonly ListedTrade[]>
+  listPage(query: TradeQuery, page: PageRequest): Promise<{ trades: readonly ListedTrade[]; totalCount: number }>
+  /** Every Executed and Pending trade, for calculateStatusPositions. */
+  listForPositions(): Promise<readonly StatusPositionTrade[]>
+  audit(tradeId: string, scope: AuditScope, page: PageRequest): Promise<AuditPage | undefined>
 }
 
 export interface Clock { now(): Date }
 export interface IdGenerator { next(): string }
 ```
 
-`NewTrade` is a `Trade` without its `bookingSequence`. The store assigns the sequence, so it
-records the order trades were booked in, independent of any timestamp.
+`NewLifecycleTrade` is a `LifecycleTrade` without its `bookingSequence`. The store assigns the
+sequence, so it records the order trades were booked in, independent of any timestamp.
 
 The interface speaks only in domain types: no Drizzle row, query builder or SQLite type crosses
-it. `createDrizzleTradeRepository` implements it on SQLite, filtering, sorting, counting and paging
-in SQL (see [Repository](#repository) under Persistence). `test/support/in-memory-trade-repository.ts`
-implements it in memory for the application tests, with the same position check, sorting with
-`compareTrades` and paging with `pageWindow`: the definitions the SQL is tested against.
+it. `createDrizzleLifecycleRepository` implements it on SQLite, filtering, sorting, counting and
+paging in SQL (see [Repository](#repository) under Persistence). `test/support/in-memory-lifecycle-repository.ts`
+implements it in memory for the application tests, with the same position check, sorting and
+paging: the definitions the SQL is tested against.
+
+The Executed-only `TradeRepository` (`add`, `listInTradeOrder`, `list`, `listPage`) remains in
+`ports.ts`. `createDrizzleTradeRepository` implements it for tests and historical Executed
+fixtures. The API is not composed with it. `test/support/in-memory-trade-repository.ts`
+implements that leftover interface in memory.
 
 ## Services, routes and wiring
 
@@ -261,15 +292,15 @@ plain functions:
 
 ```ts
 // application/trade-service.ts (abridged)
-export function createTradeService(deps: { trades: TradeRepository; clock: Clock; ids: IdGenerator; symbolMaxLength?: number }) {
+export function createTradeService(deps: { trades: LifecycleTradeRepository; clock: Clock; ids: IdGenerator; symbolMaxLength?: number }) {
   return {
-    async createTrade(request: TradeRequest): Promise<Trade> {
+    async createTrade(request: TradeRequest): Promise<ListedTrade> {
       const result = validateTradeRequest(request, { symbolMaxLength })
       if (!result.ok) throw new TradeValidationError(result.errors)
       const now = toUtcTimestamp(deps.clock.now())
-      return deps.trades.add(createTrade(result.value, { id: deps.ids.next(), now }))
+      return { ...(await deps.trades.book(bookTrade(result.value, { id: deps.ids.next(), now }))), cancellation: null }
     },
-    async listTrades(request: TradeQueryRequest = {}): Promise<readonly Trade[]> {
+    async listTrades(request: TradeQueryRequest = {}): Promise<readonly ListedTrade[]> {
       const result = validateTradeQuery(request, { symbolMaxLength })
       if (!result.ok) throw new TradeQueryValidationError(result.errors)
       return deps.trades.list(result.value)                    // sorted in SQL; default: newest first
@@ -281,6 +312,7 @@ export function createTradeService(deps: { trades: TradeRepository; clock: Clock
       const { trades, totalCount } = await deps.trades.listPage(query, page)
       return { trades, page: page.page, pageSize: page.pageSize, totalCount, totalPages: pageCount(totalCount, page.pageSize) }
     },
+    // executeTrade, cancelTrade and tradeAudit call the same repository.
   }
 }
 export type TradeService = ReturnType<typeof createTradeService>
@@ -334,7 +366,7 @@ export async function createServer(config: Config, overrides: ServerOverrides = 
   const db = openDatabase(config.databasePath)
   try {
     applyMigrations(db)                               // throws before any route exists if a migration fails
-    const trades = createDrizzleTradeRepository(db)
+    const trades = createDrizzleLifecycleRepository(db)
     const app = await buildApp({
       logger: overrides.logger ?? { level: config.logLevel },
       docs: config.docsEnabled,
@@ -360,8 +392,8 @@ ids, so they exercise exactly the production wiring.
 
 ```mermaid
 flowchart TB
-    START(["node dist/main.js<br/>or npm run dev -w server"]) --> CHECK{"Runtime has node:sqlite,<br/>JSON.rawJSON, reviver source?"}
-    CHECK -- no --> EXIT1(["Print what is missing<br/>exit 1"])
+    START(["node dist/main.js<br/>or npm run dev -w server"]) --> CHECK{"Node.js in >=22.13.0 <23,<br/>with node:sqlite, JSON.rawJSON<br/>and reviver source?"}
+    CHECK -- no --> EXIT1(["Print what is missing<br/>or outside the range<br/>exit 1"])
     CHECK -- yes --> CONFIG["loadConfig()<br/>HOST, PORT, DATABASE_PATH,<br/>SYMBOL_MAX_LENGTH, ..."]
     CONFIG -- invalid --> EXIT2(["Trade Blotter could not start.<br/>exit 1"])
     CONFIG --> OPEN["openDatabase(DATABASE_PATH)<br/>create folder and file if needed"]
@@ -517,7 +549,8 @@ Persistence lives in `server/src/infrastructure/`. It is the only code that impo
 | `database/schema.ts` | Drizzle table definition: columns, constraints, indexes |
 | `database/connection.ts` | `openDatabase(path)` and `closeDatabase(db)`: one `node:sqlite` connection with its pragmas, wrapped by Drizzle |
 | `database/migrate.ts` | `applyMigrations(db)`: applies pending migrations from `server/drizzle/` |
-| `drizzle-trade-repository.ts` | `createDrizzleTradeRepository(db)`: the `TradeRepository` implementation |
+| `drizzle-lifecycle-repository.ts` | `createDrizzleLifecycleRepository(db)`: the `LifecycleTradeRepository` the API uses |
+| `drizzle-trade-repository.ts` | `createDrizzleTradeRepository(db)`: the Executed-only `TradeRepository`, kept for tests and historical fixtures |
 | `system-clock.ts`, `uuid-generator.ts` | The production `Clock` and `IdGenerator` |
 | `server/src/migrate.ts` | The `db:migrate` command |
 | `server/drizzle.config.ts` | drizzle-kit configuration for generating migrations |
@@ -604,9 +637,10 @@ with a cancellation row cannot be removed or renamed.
   strings.
 - **Notional is not stored.** It is derived from quantity and price when needed.
 - **No positions table.** Positions are always derived from the trades.
-- **Two repositories.** Since M4 every route uses `drizzle-lifecycle-repository.ts`, which books
-  Pending and Executed trades, cancels, lists logical trades and reads the audit trail. The M3
-  repository (`drizzle-trade-repository.ts`) remains for the seeding and data tools; it reads only
+- **Two repositories.** Every API route uses `drizzle-lifecycle-repository.ts`, which books
+  Pending trades, executes, cancels, lists logical trades and reads the audit trail. Seeding and
+  the data tools also write through that repository. The M3 repository
+  (`drizzle-trade-repository.ts`) remains for tests and historical Executed fixtures; it reads only
   `Executed` rows and writes every booking as `Executed` by `User`.
 
 ### Partial indexes
@@ -721,30 +755,31 @@ column is `INTEGER PRIMARY KEY AUTOINCREMENT`, SQLite records the largest value 
 
 ### Transaction boundary
 
-A trade is stored only if its symbol's position stays valid with the trade included. The check and
-the insert happen in one SQLite transaction inside `TradeRepository.add`:
+A booking is stored only if its symbol's projected position stays within the limit with the trade
+included. The check and the insert happen in one SQLite transaction inside
+`LifecycleTradeRepository.book`:
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Service as Trade service
-    participant Repo as Drizzle trade repository
-    participant Domain as Pure domain<br/>positionAfterTrade
+    participant Repo as Drizzle lifecycle repository
+    participant Domain as Pure domain<br/>pendingPositionAfterTrade
     participant DB as SQLite
 
-    Service->>Repo: add(trade), already validated and timestamped
+    Service->>Repo: book(trade), already validated and timestamped
     Repo->>DB: BEGIN IMMEDIATE (takes the write lock)
-    Repo->>DB: select the trades for trade.symbol<br/>order by executed_at, booking_sequence
+    Repo->>DB: select the trades for trade.symbol
     DB-->>Repo: symbol history
-    Repo->>Domain: positionAfterTrade(history, trade)
-    Note over Domain: Sorts history plus the new trade by executedAt.<br/>The new trade goes after stored trades with the same executedAt.<br/>Replays every trade and checks the limit at each step.
-    alt the position would breach the limit
+    Repo->>Domain: pendingPositionAfterTrade(history, trade)
+    Note over Domain: Projected net = Executed Net + Pending Net,<br/>with this Pending booking included.<br/>Refused when the absolute value reaches the limit.
+    alt the projected position would breach the limit
         Domain-->>Repo: throws PositionLimitError
         Repo->>DB: ROLLBACK
         Repo-->>Service: rejects with PositionLimitError, nothing stored
-    else the position stays valid
-        Domain-->>Repo: resulting position
-        Repo->>DB: insert the trade
+    else the projected position stays valid
+        Domain-->>Repo: resulting projected position
+        Repo->>DB: insert the booking
         Note over DB: SQLite assigns booking_sequence,<br/>higher than any value used before
         alt the insert fails (a constraint, a disk error)
             DB-->>Repo: error
@@ -758,12 +793,10 @@ sequenceDiagram
     end
 ```
 
-- **Out-of-order execution times are accounted for.** The new trade is placed at its `executedAt`,
-  and every later trade of the symbol is replayed on top of it. A trade booked today for last
-  week is checked against everything executed since, not just appended to the end. Booking
-  order alone is never used for the calculation.
-- **Every intermediate position is checked**, not only the final one, so the stored history can
-  always be folded by `calculatePositions` without error.
+- **A Pending booking checks the projected position only.** Pending trades have no execution
+  time, so no intermediate Executed steps are invented. Execution is a separate transaction that
+  checks the Executed history, including every intermediate step; see
+  [Trade lifecycle](#trade-lifecycle).
 - **`BEGIN IMMEDIATE`** takes SQLite's write lock before the history is read. No other
   connection, in this process or another, can insert a trade between the check and the insert.
   Within one process, `node:sqlite` is synchronous and the callback is synchronous, so nothing else
@@ -772,12 +805,11 @@ sequenceDiagram
   constraint violation, or a database error. Tests check that the trade count and every existing
   row are unchanged afterwards.
 - **The rule stays in the domain.** The repository decides *when* the check runs (inside its
-  transaction); `positionAfterTrade` in `domain/position.ts` decides *what* is valid. The
-  in-memory repository used by application tests calls the same function.
-- **Cost.** Each insert reads its symbol's full history, using the
-  `trades_symbol_trade_order` index. This is linear in the number of trades per symbol, which is
-  fine for a blotter; a snapshot table would be the next step if a symbol ever held millions of
-  trades.
+  transaction); `pendingPositionAfterTrade` in `domain/position-summary.ts` decides *what* is
+  valid. The in-memory lifecycle repository used by application tests calls the same function.
+- **Cost.** Each insert reads its symbol's full history. This is linear in the number of trades
+  per symbol, which is fine for a blotter; a snapshot table would be the next step if a symbol
+  ever held millions of trades.
 
 `PositionLimitError` is a predictable rejection of the request, not a server fault: the API
 answers it with `400`.
@@ -788,6 +820,10 @@ repository, bypassing input validation, and then send an ordinary trade. They pr
 the `400` and the rollback; they do not show that ordinary traffic can reach the limit.
 
 ### Repository
+
+The API uses `createDrizzleLifecycleRepository`. Filtering, sorting, counting and paging still
+live in `drizzle-trade-repository.ts` as shared helpers (`matching`, `ordering`, `planPageRead`,
+`toRow`); the Executed-only repository below is what tests and historical fixtures still call:
 
 ```ts
 // infrastructure/drizzle-trade-repository.ts (abridged)
@@ -945,9 +981,9 @@ describes it in full, and Swagger UI is at `/documentation` (both can be turned 
 | --- | --- | --- |
 | `POST /trades` | `{ symbol, side, quantity, price, status? }`: `status` only `Pending` | `201`, the stored trade, Pending |
 | `POST /trades/{id}/execution` | no body | `200`, the trade, Executed |
-| `GET /trades` | optional query parameters, below | `200`, a JSON array of every matching trade; with no parameters, every trade: newest `executedAt` first, then highest `bookingSequence` first |
+| `GET /trades` | optional query parameters, below | `200`, a JSON array of every matching logical trade; with no parameters, every logical trade: newest `executedAt` first, trades with no execution time last, then highest `bookingSequence` first |
 | `GET /trades/page` | the same parameters, and `page`, `pageSize` | `200`, one page of what `GET /trades` lists, with the counts |
-| `GET /positions` | | `200`, every non-flat position, sorted by symbol in code-point order |
+| `GET /positions` | | `200`, every listed position (Executed Net or Pending Net not zero), sorted by symbol in code-point order |
 
 `HEAD` is available wherever `GET` is. There are no update or delete endpoints: a trade changes
 only by being executed or cancelled. `GET /trades` is
@@ -965,9 +1001,10 @@ parameter is refused, and the filters combine with AND. They are validated in th
 | `symbol` | text | Trades whose symbol contains it anywhere, ignoring case (or is it, with `symbolMatch=exact`). Normalised like a symbol (trimmed, NFC, upper-cased); blank matches every trade. At most the maximum symbol length. |
 | `symbolMatch` | `contains` (default), `exact` | How `symbol` matches, exactly as written: anywhere in the symbol, or the whole symbol, so `symbol=ms&symbolMatch=exact` lists MS but not MSFT or MSTR. Both ignore case, as symbols are normalised. Without `symbol` it changes nothing. Reported in the parameter order `symbol`, `symbolMatch`, `side`, … The Trade Details use it. |
 | `side` | `Buy` or `Sell`, any case | Trades on that side. Omitted: both sides. |
+| `status` | `Pending`, `Executed` or `Cancelled`, any case | Trades with that status. Omitted: every status. The lists show every status; **Cancel a Pending trade in …** asks for `Pending`. |
 | `executedFrom` | RFC 3339 date-time with `Z` or an offset | Trades executed at or after it (inclusive). |
 | `executedTo` | RFC 3339 date-time with `Z` or an offset | Trades executed at or before it (inclusive). Must not be earlier than `executedFrom`. |
-| `sortBy` | `executedAt` (default), `symbol`, `quantity`, `price` | Sort field, exactly as written. |
+| `sortBy` | `executedAt` (default), `symbol`, `quantity`, `price`, `side`, `status`, `notional`, `createdAt`, `updatedAt`, `bookingSequence`, `id` | Sort field, exactly as written. `notional` is quantity × price and is sorted in memory; every other field is ordered in SQL. |
 | `sortDirection` | `asc`, `desc` (default) | Sort direction, exactly as written. |
 
 Date-times follow the same rule as `executedAt` in a request: seconds required, at most
@@ -1139,17 +1176,22 @@ next number.
 ### Error mapping
 
 All errors are RFC 9457 `application/problem+json` bodies. Generic errors use
-`type: "about:blank"` and the HTTP status phrase as `title`; invalid trades, invalid queries and
-position limit breaches have their own `type` URNs.
+`type: "about:blank"` and the HTTP status phrase as `title`; invalid trades, invalid queries,
+invalid executions, invalid cancellations, missing trades, invalid transitions and position limit
+breaches have their own `type` URNs.
 
 | Condition | Status | `type` | Body |
 | --- | --- | --- | --- |
-| Invalid trade fields | `400` | `urn:trade-blotter:problem:invalid-trade` | `title: "Invalid trade"`; `errors` maps each invalid field, in request order (`symbol`, `side`, `quantity`, `price`, `executedAt`), to its messages; `detail` repeats the first |
-| Invalid `GET /trades` query parameters | `400` | `urn:trade-blotter:problem:invalid-query` | `title: "Invalid query"`; `errors` maps each invalid parameter, in the documented order (`symbol`, `side`, `executedFrom`, `executedTo`, `sortBy`, `sortDirection`), to its messages; `detail` repeats the first |
-| The trade would take its symbol to the position limit | `400` | `urn:trade-blotter:problem:position-limit` | `title: "Position limit exceeded"`, `detail`, `symbol` |
+| Invalid trade fields | `400` | `urn:trade-blotter:problem:invalid-trade` | `title: "Invalid trade"`; `errors` maps each invalid field, in request order (`symbol`, `side`, `quantity`, `price`, `executedAt`, `status`), to its messages; `detail` repeats the first |
+| Invalid `GET /trades` query parameters | `400` | `urn:trade-blotter:problem:invalid-query` | `title: "Invalid query"`; `errors` maps each invalid parameter, in the documented order (`symbol`, `symbolMatch`, `side`, `status`, `executedFrom`, `executedTo`, `sortBy`, `sortDirection`), to its messages; `detail` repeats the first |
+| Invalid execution body | `400` | `urn:trade-blotter:problem:invalid-execution` | `title: "Invalid execution"`; an `errors` entry per member sent |
+| Invalid cancellation body or reason | `400` | `urn:trade-blotter:problem:invalid-cancellation` | `title: "Invalid cancellation"`; `errors.reason` |
+| A booking would take its symbol to the position limit | `400` | `urn:trade-blotter:problem:position-limit` | `title: "Position limit exceeded"`, `detail`, `symbol` |
+| An execution would take its symbol to the position limit | `409` | `urn:trade-blotter:problem:position-limit` | `title: "Position limit exceeded"`, `detail`, `symbol`, `tradeId`; the trade stays Pending |
 | Body is not a JSON object, empty or malformed | `400` | `about:blank` | `detail` says why |
-| Unknown route | `404` | `about:blank` | |
-| Unsupported method on a known route | `405` | `about:blank` | `Allow` header with the supported methods (RFC 9110): `GET, HEAD, POST` for `/trades`, `GET, HEAD` for `/positions` |
+| Unknown route, or no trade has the given id | `404` | `about:blank`, or `urn:trade-blotter:problem:trade-not-found` | A missing trade carries `tradeId` |
+| The trade is not Pending | `409` | `urn:trade-blotter:problem:invalid-transition` | `title: "Invalid state transition"`, `detail`, `tradeId` |
+| Unsupported method on a known route | `405` | `about:blank` | `Allow` header with the supported methods (RFC 9110): `GET, HEAD, POST` for `/trades`; `GET, HEAD` for `/trades/page` and `/positions`; `POST` for execution and cancellation; `GET, HEAD` for audit |
 | Body larger than 1 MiB | `413` | `about:blank` | |
 | Body is not JSON | `415` | `about:blank` | |
 | Anything else, including database failures | `500` | `about:blank` | Logged with the request id; the body has no `detail` |
@@ -1167,9 +1209,11 @@ position limit breaches have their own `type` URNs.
 }
 ```
 
-`problem-details.ts` maps `TradeValidationError`, `TradeQueryValidationError` (application)
-and `PositionLimitError` (domain) to `400`, uses the status of Fastify's own client errors, and
-turns everything else into a bare `500`. Only messages created for the client (`clientError`) are shown in `detail`.
+`problem-details.ts` maps `TradeValidationError`, `TradeQueryValidationError`,
+`AuditQueryValidationError`, `CancellationValidationError`, `ExecutionValidationError` and
+`PositionLimitError` to `400`; `TradeNotFoundError` to `404`; `TradeStateError` and
+`ExecutionLimitError` to `409`. It uses the status of Fastify's own client errors, and turns
+everything else into a bare `500`. Only messages created for the client (`clientError`) are shown in `detail`.
 A `405` comes from the not-found handler: it records every route's methods as routes are added,
 and answers a known path with an unknown method with `405` instead of `404`.
 
@@ -1187,12 +1231,12 @@ flowchart LR
     subgraph BROWSER["Browser · client/src"]
         TABS["App.vue<br/>Trading · Positions & Trade Details · Trade History"]
         FORM["TradeForm.vue<br/>typed text; every booking Pending"]
-        GRIDS["PositionsPanel.vue (twice), TradeDetailsPanel.vue<br/>resizable columns, Columns, Exact values"]
-        LIST["TradeBlotter.vue, TradeFilters.vue, TradePager.vue<br/>the trade list"]
+        GRIDS["PositionsPanel.vue (twice), TradeDetailsPanel.vue, TradeBlotter.vue<br/>resizable columns; Positions and Details also Columns; Positions also Exact values"]
+        LIST["TradeFilters.vue, TradePager.vue<br/>Trade History filters and pagers"]
         STORE["Pinia store<br/>stores/blotter.ts"]
-        DETAILS["Pinia store<br/>stores/details.ts<br/>with the audit history"]
+        DETAILS["Pinia store<br/>stores/details.ts"]
+        DIALOG["TradeDialog.vue<br/>stores/trade-dialog.ts<br/>Trade Details, audit, Execute, Cancel"]
         CANCEL["CancelTradeDialog.vue<br/>stores/cancellation.ts"]
-        EXECUTE["ExecuteTradeDialog.vue<br/>stores/execution.ts"]
         CLIENT["API client<br/>api/client.ts"]
     end
     VITE["Vite server<br/>dev :5173, preview :4173<br/>proxies /trades, /positions, /documentation"]
@@ -1204,10 +1248,10 @@ flowchart LR
     GRIDS -->|"select(symbol), page, sort"| DETAILS
     LIST -->|"applyFilters, sortBy, goToPage, setPageSize"| STORE
     STORE -->|"after a booking, execution or cancellation in the chosen symbol: reload"| DETAILS
-    LIST & GRIDS -->|"openFor(trade), openForSymbol(symbol)"| CANCEL
+    LIST & GRIDS -->|"openFor(trade)"| DIALOG
+    DIALOG -->|"executeTrade, cancelTrade"| STORE
+    GRIDS -->|"openForSymbol(symbol)"| CANCEL
     CANCEL -->|"cancelTrade(id, reason)"| STORE
-    LIST & GRIDS -->|"openFor(trade)"| EXECUTE
-    EXECUTE -->|"executeTrade(id)"| STORE
     STORE -->|"calls"| CLIENT
     DETAILS -->|"listTradePage(symbol, symbolMatch=exact)"| CLIENT
     CLIENT -->|"fetch, relative URLs"| VITE
@@ -1230,17 +1274,24 @@ flowchart LR
   the newest response for each list is applied, and a failed refresh keeps the last data on
   screen with an error message. Positions always come from the API; the client never calculates
   them, and it shows trades and positions in the order the API returns them.
-- **Search and filters.** The controls above the trade table hold a draft. Only Apply changes the
-  applied filters (`applyFilters`), and Clear resets the controls, the filters, the sort and the
-  page (`clearFilters`; the page size is kept). Every trade-list load uses the applied filters,
-  including sorting, paging, the reload after a booking and the Refresh button: a filter typed but
-  not applied is never sent ("Changes not applied yet." says so). Positions never use them: they
-  always cover every trade.
-- **Sorting by column header.** Symbol, Quantity, Price and Executed at are buttons in their
-  headers; the other columns do not sort. A new column starts ascending, except Executed at, which
-  starts newest first; choosing the active column reverses it. The sorted column has `aria-sort`
-  and an arrow; each button's hidden text says what choosing it does ("sort descending"). The
-  default is newest execution first.
+- **Search and filters.** Trade History applies filters automatically (`applyFilters`): a symbol
+  after a 300 ms pause, side and Exact symbol at once, and a date only when it is complete and the
+  field is not still being typed. A pause while the year, month or day is incomplete does not send
+  a request. Leaving an incomplete date shows the error and lets focus move on; submitting the
+  form still focuses it. Only the newest apply records the query as sent, so an earlier load that
+  finishes last cannot skip a later change. The same query is not sent twice. Clear All Filters
+  resets the controls, the filters and the page (`clearFilters`); the sort and page size are kept. Every trade-list load uses the
+  applied filters, including sorting, paging, the reload after a booking and the Refresh button.
+  Trading and Positions & Trade Details each keep their own symbol search and Exact symbol.
+  Positions never use Trade History's filters: they always cover every Executed and Pending
+  trade, then the tab's own search.
+- **Sorting by column header.** Every data column is a button in its header. A new column starts
+  ascending, except Executed at, which starts newest first; choosing the active column reverses
+  it. The sorted column has `aria-sort` and an arrow; each button's hidden text says what choosing
+  it does ("sort descending"). The default is newest execution first. Sorting is by the stored
+  values, not the displayed text. With server-side paging the API sorts every matching trade, not
+  only the current page. Notional is sorted in memory: the matching trades are read and ordered
+  by quantity × price, because notional is not a stored column. No migration was added.
 - **Pages.** `TradePager.vue` is shown above and below the table; both read and change the same
   store state, so they always agree: the range ("51–100 of 25,000 trades", "matching trades" when
   filtered), "Page 2 of 500", Previous, Next and a 25/50/100 page-size select (default 50). Previous
@@ -1276,8 +1327,9 @@ flowchart LR
   90.125"); a grid's **Exact values** checkbox (`ExactValuesToggle.vue`, unchecked at first) shows it
   beside the rounded one instead (in Trade Details, the chosen position's average cost above the
   grid too), and a column whose width was fixed by resizing is widened to fit
-  it. Quantities and net quantities are only grouped, never rounded. The store, the API and the
-  booking form keep every digit.
+  it. Executed nets in the Positions grids are shown to 2 decimal places the same way, with the
+  exact value kept. Trade quantities in the lists stay grouped and are not rounded to 2 places.
+  The store, the API and the booking form keep every digit.
 - **Grids.** The Trading Positions grid, the master grid and the Trade Details are tables sized to
   their contents (`width: max-content`), in a box that scrolls both ways under a sticky header and
   shows 25 rows (10 for the master when stacked), leaving room for a horizontal scroll bar so the
@@ -1295,11 +1347,12 @@ flowchart LR
   they had; the list stays open and focus stays on the button, which is `aria-disabled` (not
   `disabled`, so focus is not lost) and does nothing once every column is shown. Restore default
   columns, a separate action, puts back the grid's default choice; it is `aria-disabled` in the
-  same way at the defaults, so focus stays on it after restoring and Escape still closes the list. The Trade History table keeps its own
-  simpler layout (no resizing or Columns).
+  same way at the defaults, so focus stays on it after restoring and Escape still closes the list. Trade History uses the same column
+  resizing (and Reset column widths) without a Columns chooser, in a box that scrolls sideways; paging still shows the current page
+  in full, not clipped to 25 rows.
 - **Positions total.** Both Positions grids are `PositionsPanel.vue`, so both show the same
   "Total: N positions" above the table, worked out from the one list of positions in the blotter
-  store (`positions.items.length`): every open position `GET /positions` last returned, not the
+  store (`positions.items.length`): every listed position `GET /positions` last returned, not the
   rows in view, with no request of its own. It changes when that list is loaded again, after a
   booking, a cancellation or Refresh; a symbol is in the list while its Executed or Pending net is
   not zero, so one with only Pending trades is counted (and shown as Flat).
@@ -1313,19 +1366,27 @@ flowchart LR
   only as long as the page (nothing is saved), and a set of choices naming a column the grid does
   not have is ignored (`shownColumns`, `withColumn`), so no older choice can bring them back.
 - **Positions & Trade Details.** The master grid is `PositionsPanel.vue` with `selectable`: an
-  ARIA grid whose rows carry `aria-selected`, one tab stop on the active row's symbol, Up, Down,
-  Page Up, Page Down, Home and End to move, Enter or Space (or a click) to choose; the chosen row is
-  coloured and marked with a bar. Choosing calls `details.select(symbol)` (`stores/details.ts`),
+  ARIA grid whose rows carry `aria-selected`, one tab stop on the active row's symbol. Up, Down,
+  Page Up, Page Down, Home and End move and select the row they land on, so the trades on the
+  right follow the keyboard without Enter; Enter or Space (or a click) also chooses. Focus and
+  selection are shown apart: the focused row has a visible outline, the chosen row is coloured
+  and marked with a bar. Choosing calls `details.select(symbol)` (`stores/details.ts`),
   which asks `GET /trades/page?symbol=<symbol>&symbolMatch=exact&page=1&pageSize=25` (the sort is
   added when it is not the default). Another position starts again at page 1, keeping the sort and
   page size, and clears the trades shown so one position's trades never appear under another's
   name; the position already chosen asks nothing. Only the newest request's answer is applied, and
-  an answer holding another symbol's trades is refused as a server error. Paging, page size and
-  sorting (Executed at, Quantity, Price, Symbol) are the API's. Loading, empty and error states are
-  shown, with Try again; a position that closes keeps its trades listed with a note. Booking a trade
-  in the chosen symbol reloads the details. From 1,100 px wide the master and details sit side by
-  side (the master as wide as it needs, up to about half), below that they stack, and a button
-  moves focus to the trades.
+  `details.clear()` increments that request number so a late answer cannot fill the details after
+  the selection was cleared or changed. If a search hides the chosen position, or a refresh no
+  longer lists it, the selection and its trades are cleared. Clear All Filters on this tab clears
+  this tab's search and Exact symbol and the chosen position.   Trading keeps its own search and
+  Exact symbol. The master grid lists every matching position in the table (Trading pages 25 at a
+  time). Paging, page size and sorting on every data column (Executed at, Side, Status,
+  Quantity, Price, Notional, and the hidden-by-default Symbol, Created at, Updated at, Booking
+  sequence and Trade ID) are the API's. Loading, empty and error states are shown, with Try
+  again. Booking a trade in the chosen symbol reloads the details. From 1,100 px wide the master
+  and details sit side by side (the master as wide as it needs, up to about half), below that they
+  stack, and a button moves focus to the trades. The helper text under the symbol search takes a
+  full row, so it does not wrap into a narrow column.
 - **Booking (M7).** The form has symbol, side, quantity and price only: no status and no
   execution time. It sends neither; the API books every trade Pending, and the client refuses an
   answer that is not a Pending trade without an execution time. The confirmation says the trade is
@@ -1334,50 +1395,56 @@ flowchart LR
 - **The booking form's numbers.** Quantity and Price keep only digits and the first decimal point
   of what is typed or pasted (`numericOnly` in `lib/decimal-text.ts`); the checks before sending
   (required, a plain decimal, greater than zero) apply to what is kept.
-- **Trade History's trade dialog.** Every row's first cell holds a details button (an inline SVG
-  icon, labelled with the trade and its status), which opens `TradeDialog.vue`
-  (`stores/trade-dialog.ts`) for any trade: a modal dialog (`aria-modal`, labelled and described)
-  with every field of the trade, a close button, focus on **Keep Pending** (or **Close**) so Enter
+- **The Trade details dialog.** Trade History and Trade Details each have an Actions column first:
+  **Trade Details** and **Copy Trade ID**. Trade Details opens one `TradeDialog.vue`
+  (`stores/trade-dialog.ts`) for any trade, from either tab: a modal dialog (`aria-modal`, labelled
+  and described) with every field of the trade (status, timestamps, cancellation information where
+  it applies), the audit history, a close button, focus on **Keep Pending** (or **Close**) so Enter
   never changes a trade by accident, Tab kept inside and the page behind inert. For a Pending trade
-  it offers **Execute** (`POST /trades/{id}/execution`, no body), **Keep Pending**, and a reason
-  (checked as below) with **Cancel trade** (`POST /trades/{id}/cancellation`, the reason only),
-  through the same blotter actions as the dialogs below, with the same messages
-  (`executedMessage`, `executionProblem`, `cancelledMessage`, `cancellationProblem`, shared with
-  their stores); outcomes are reported above Trade History as before, and focus returns to the
-  details button. While an action is on its way nothing else can be pressed and the dialog cannot
-  be closed; each opening is a session, and a late answer is dropped. An Executed or Cancelled
-  trade's dialog is read only. The rows themselves have no Execute or Cancel.
-- **Executing (M7).** **Execute…** on a Pending row in Trade Details
-  opens `ExecuteTradeDialog.vue` (`stores/execution.ts`): a modal dialog (`aria-modal`, labelled and
-  described) that shows the trade, with focus on **Keep Pending** so Enter never executes by
-  accident, Tab kept inside, and the page behind inert. **Confirm execution** sends
-  `POST /trades/{id}/execution` with no body; while it is on its way the dialog cannot be closed and
-  Confirm cannot be pressed again. Success closes it, reports the outcome in the panel it was opened
-  from, moves focus there once the button is gone, and reloads the trades, the positions and the
-  Trade Details with their audit history. `409` (executed or cancelled elsewhere, or the position
-  limit) and `404` are explained, refresh the lists and leave only Close; `400` and server errors
-  are explained with Keep Pending. Each opening is a session: an answer for an earlier one is
-  dropped.
+  it offers **Execute**, **Keep Pending**, and a reason (checked as below) with **Cancel trade**.
+  Execute asks for confirmation (**Confirm execution**); Cancel asks for confirmation (**Confirm
+  cancellation**). Focus on a confirmation starts on the safe choice (**Keep Pending** or **Keep
+  trade**), so Enter never executes or cancels by accident. Dismissing the confirmation changes
+  nothing and puts focus back on **Execute** or **Cancel trade**. Confirmed actions go through the
+  same blotter actions as before (`POST /trades/{id}/execution` with no body, `POST
+  /trades/{id}/cancellation` with the reason only), with the same messages (`executedMessage`,
+  `executionProblem`, `cancelledMessage`, `cancellationProblem`); outcomes are reported in the
+  panel the dialog was opened from, and the trade list, positions and Trade Details reload, keeping
+  filters, sort, page size and the chosen position where they still apply. If the trade no longer
+  matches the active filters it leaves those results; the filters are not changed to keep it
+  visible. Focus returns to the details button. While an action is on its way nothing else can be
+  pressed and the dialog cannot be closed; each opening is a session, and a late answer is dropped.
+  An Executed or Cancelled trade's dialog is read only. The rows themselves have no Execute or
+  Cancel. Execution and cancellation outcomes are still reported through the execution and
+  cancellation stores; the page opens both actions from the Trade details dialog.
+- **Copy Trade ID.** `CopyTradeId.vue` copies the complete id (never a shortened display form)
+  from the grids and from the dialog. A cancelled trade's dialog also copies the cancellation
+  record id, labelled as such. Success is reported only when `navigator.clipboard.writeText`
+  succeeded; a missing API or a rejected write is reported as a failure. The button stops click and
+  Enter/Space from reaching the row, so copying does not select a position or open the dialog.
 - **Statuses in the lists (M5).** Trade History and Trade Details have a Status column
   (`StatusBadge.vue`): the status written out, drawn differently for each (a dashed outline for
   Pending, filled for Executed, struck through for Cancelled, whose reason is the tooltip and is read
   after the status). Trade History has no status filter (each row shows its status); the API's
   `status` parameter remains, used by **Cancel a Pending trade in …**. The lists hold one entry per logical trade, as the API
   sends them; a missing execution time is a dash, read as "Not executed". In Trade History the
-  Actions column is first, with each row's details button, so it is always in view. In Trade
-  Details the Actions column is first too, with an **Edit** icon, which opens the same trade dialog
+  Actions column is first, with Trade Details and Copy Trade ID, so it is always in view. In Trade
+  Details the Actions column is first too, with Trade Details, which opens the same trade dialog
   in the Trade Details context (outcomes reported there; Execute and Cancel offered only for a
-  Pending trade: `isExecutable` and `isCancellable`, Pending and not a cancellation record), and a
-  **History** icon. In both tabs the **History** icon opens the trade dialog with the trade's audit
-  history (logical scope, first 25 entries), read only; there is no audit panel below the grid.
+  Pending trade: `isExecutable` and `isCancellable`, Pending and not a cancellation record), and
+  Copy Trade ID. The trade dialog always shows the audit history (logical scope, first 25
+  entries), read only; there is no audit panel below the grid and no separate History button.
 - **Cancellation (M5).** One dialog (`CancelTradeDialog.vue`, mounted once in `App.vue`) and its
-  store (`stores/cancellation.ts`). `openFor(trade)` shows that trade; `openForSymbol(symbol)` (Trade
-  Details' **Cancel a Pending trade in …**) loads `GET /trades/page?symbol=…&symbolMatch=exact&status=Pending&pageSize=100`
+  store (`stores/cancellation.ts`). `openForSymbol(symbol)` (Trade Details' **Cancel a Pending
+  trade in …**) loads `GET /trades/page?symbol=…&symbolMatch=exact&status=Pending&pageSize=100`
   and lists each with side, quantity, price, when booked and id as radio choices, none chosen, so
-  the user picks one. The reason is checked as the server checks it (`lib/cancellation.ts`:
+  the user picks one. A single Pending trade is offered on its own. Cancelling from a row uses the
+  Trade Details dialog instead. The reason is checked as the server checks it (`lib/cancellation.ts`:
   required, trimmed, NFC, at most 500 code points, no control or invisible characters); only
   `{"reason": …}` is sent, so the actors, the time and the cancellation record are the server's.
-  While the request is on its way Confirm is disabled and reads "Cancelling…", a second submit does
+  Confirm cancellation asks, then Confirm cancellation again sends. Escape, the close button and
+  Keep trade dismiss that confirmation first. While the request is on its way Confirm is disabled
+  and reads "Cancelling…", a second submit does
   nothing, and the dialog cannot be closed. Each opening is a session: an answer for an earlier
   session (closed or reopened meanwhile) is dropped. `blotter.cancelTrade` then reloads the trade
   page and the positions, and the Trade Details and their audit history when they show that symbol;
@@ -1389,8 +1456,8 @@ flowchart LR
   (the attribute is removed, not set to "false", when the dialog closes); focus starts in the first
   choice or Reason, Tab wraps inside, Escape and Keep trade close it, and focus returns to the button
   that opened it, or to the outcome when that button is gone.
-- **Audit history (M5).** **History** on a row, in Trade History or Trade Details, opens the trade
-  dialog (`stores/trade-dialog.ts`, `openFor(trade, opener, context, true)`), which asks
+- **Audit history (M5).** Trade Details on a row, in Trade History or Trade Details, opens the trade
+  dialog (`stores/trade-dialog.ts`, `openFor(trade, opener, context)`), which asks
   `GET /trades/{id}/audit?scope=logical&page=1&pageSize=25` and shows the entries in the dialog,
   oldest first, one row each: what happened in words (`lib/audit.ts`:
   "Trade booked by User as Pending", "Trade cancelled by Admin", "Cancellation record created by
@@ -1440,6 +1507,14 @@ finds them, so a 23-hour or 25-hour day is covered exactly. In New York, 2026-03
 midnight (Santiago, 2026-09-06), the day starts at the change, 01:00 local; where midnight
 happens twice, at its first occurrence.
 
+Filters apply automatically. A symbol applies after a 300 ms pause; side and Exact symbol at
+once; a date only when it is complete and the user has finished entering it. A focused date
+field that has received a key is still being edited: a pause between digits of the year, month
+or day does not send a request, even if the control already holds a complete date. Leaving the
+field, or submitting the search form, applies a finished date; choosing a date from the calendar
+applies at once. The same query is not sent twice. Older answers cannot overwrite a later search
+(`tradesRequest` in the blotter store).
+
 A From date later than the To date, an incomplete date, or a boundary outside the years 0001 to
 9999 is refused next to its field before anything is sent. Tests take the offsets of named zones
 from the engine's time-zone data, so they do not depend on how the operating system applies
@@ -1485,11 +1560,12 @@ scripts.
 
 ### Positions
 
-Positions are never stored. Each request for positions loads the trades and folds them per
-symbol, in trade order, through one pure domain function, `calculatePositions`. Services call
-it; neither the API nor the repository computes positions. A Buy contributes a positive signed
-quantity and a Sell a negative one, so longs and shorts share one code path. Each trade falls
-under exactly one rule (`applyTrade`):
+Positions are never stored. Each request for positions loads the Executed and Pending trades and
+folds them per symbol through `calculateStatusPositions`. Executed Net uses the Executed trades
+in trade order, through `calculatePositions`; Pending Net is the signed sum of the Pending trades.
+Services call that; neither the API nor the repository computes positions. A Buy contributes a
+positive signed quantity and a Sell a negative one, so longs and shorts share one code path. Each
+Executed trade falls under exactly one rule (`applyTrade`):
 
 1. **Open from flat.** Net quantity becomes the signed quantity; average cost becomes the price.
 2. **Increase** (same direction). Average cost becomes the quantity-weighted average of the
@@ -1499,16 +1575,17 @@ under exactly one rule (`applyTrade`):
 5. **Cross** (opposite direction, larger). Net quantity changes sign; average cost becomes the
    trade price, because the whole remaining position was opened by this trade.
 
-Flat positions are omitted. Realised P&L is out of scope.
+A symbol is listed while Executed Net or Pending Net is not zero, so one with only Pending trades
+is listed (and shown as Flat). Realised P&L is out of scope.
 
 ### Trade lifecycle
 
 Implemented in the domain (M2), the database (M3: the columns, constraints, migration, audit
 trail and `drizzle-lifecycle-repository.ts`) and the API (M4: bookings with a status, cancellation,
 logical trade lists, positions by status and the audit history; see [Lifecycle endpoints](#lifecycle-endpoints-m4)),
-the page (M5: the Status column and filter, cancellation with a reason, the logical audit
-history; see [Frontend](#frontend)), and M7: every booking Pending, execution as a separate
-operation, and the page showing the actual position.
+the page (Status column, cancellation with a reason, the logical audit
+history; see [Frontend](#frontend); Trade History has no Status filter), every booking Pending,
+execution as a separate operation, and the page showing the actual position.
 
 - **One table, one row type** (`server/src/domain/trade-status.ts`, `LifecycleTrade`): every
   record is a physical row of `trades`, with a status (Pending, Executed or Cancelled), the actors
@@ -1664,13 +1741,13 @@ Each layer is tested at its own boundary, with real collaborators below it where
 | Scenario catalogue | Business, validation, timestamp, precision and HTTP scenarios as data, checked against an exact rational oracle | `server/test/scenarios/` |
 | Architecture | Every server layer's imports obey its rule | `server/test/architecture/` |
 | Domain | Pure functions, no doubles: decimal input, symbols, timestamps, validation of every trade-request scenario (Pending-only bookings, Executed and Cancelled statuses and any execution time refused), timestamp assignment, immutability, execution (refusals, time, actor, final states), every position scenario, each position rule, ordering, the position limit for bookings and executions (with replay and booking-sequence ties) | `server/test/domain/` |
-| Application | Services with the in-memory repository, a fixed clock and sequential ids: every trade-request scenario, one clock read per booking and per execution, server-owned `createdAt` and `updatedAt`, nothing stored on rejection, execution bodies refused before the clock is read, newest-first listing, positions by execution time and only once executed | `server/test/application/` |
+| Application | Services with the in-memory lifecycle repository, a fixed clock and sequential ids: every trade-request scenario, one clock read per booking and per execution, server-owned `createdAt` and `updatedAt`, nothing stored on rejection, execution bodies refused before the clock is read, newest-first listing, positions by execution time and only once executed | `server/test/application/` |
 | Infrastructure | Real SQLite files in temporary folders, migrated as at startup: exact decimal and timestamp round-trips, booking sequences (never reused), same-time and out-of-order ordering, several symbols, every CHECK and UNIQUE constraint, rollback leaving rows and counts unchanged, position-limit refusals including trades executed in the past, close and reopen, a second connection, migrations on an empty database, reapplying, all-or-nothing failure, upgrading a populated database made by the first migration (rows, decimals, sequence, indexes, integrity kept), the `db:migrate` command, schema drift, the system clock and UUID generator; the SQL order and every page slice against `compareTrades` for 64 query combinations on deliberately hard data, exact sort keys for every pair of edge decimals, every read plan exercised, paging edge cases (empty table, past the last page, the highest page number, the read transaction) | `server/test/infrastructure/` |
 | API | `createServer` (production wiring) over a temporary database, driven by `app.inject()` with a fixed clock: every trade-request and HTTP scenario (with booking sequences proving rejected requests store nothing), exact response bodies, server-owned fields, offsets, ordering, positions, the position-limit `400`, a real database failure as a bare `500`, execution (`200`, `400` for any body member, `404`, `409` for every final state and for the position limit, actors and times never read from the body or headers, simultaneous executions and execution against cancellation, rollback, one audit entry), the accounting rules applied as each trade executes, trades booked Executed before M7, the OpenAPI document and Swagger UI, startup migration success and failure, restart, graceful shutdown with a request in progress, configuration; `GET /trades/page` (envelope, defaults, every page boundary, every sort against `GET /trades`, filters before paging, exact decimals, invalid and repeated parameters, `405`, `GET /trades` unchanged and positions unaffected) | `server/test/api/` |
 | Compiled server | The production build as a real process on a temporary database: migrates at startup, books and lists a trade over HTTP, keeps it across a restart, refuses to start on a failed migration, invalid configuration or a missing runtime feature (extends S4) | `server/test/platform/` |
-| Frontend | Vitest, Vue Test Utils and jsdom, with the real stores and API client and only `fetch` replaced by a scripted fake API; tests run in `America/New_York` so daylight-saving cases are real: form validation, side choice, exact decimal text sent and shown, no status or execution time offered or sent, the execution dialog (focus, inertness, one request, every refusal, refresh), Execute and Cancel only on Pending trades, field errors from the server, network and server failures, list order, loading, empty and error states, refresh after booking, long and short positions, accessibility attributes and focus, and the client's import boundary; the page contract and its validation, both pagers, Previous and Next with focus, page sizes, first, middle, last and empty pages, header sorting both ways, applied versus draft filters, reset rules, requests answered out of order, the three booking messages; the tabs (keys, ARIA, state kept, one load); column widths (keys, drag, least widths, reset, fit) and visibility (defaults, essential columns, order, restore, widths kept); the master-detail (the exact-symbol query, selection by pointer and keyboard, paging, sorting, late answers dropped, other-symbol answers refused, states, booking reloads); two-place money against an independent BigInt reference, and Exact values | `client/test/` |
-| Real browser | `npm run check:ui`: the built frontend and the API in this process on throwaway databases, driven in headless Chrome, Edge or Chromium over the DevTools protocol with real mouse, wheel and key input; 65 checks in four parts: a 40-position fixture (tabs, the 25-row grid, sticky header, resizing, layouts at 1280, 768 and 390 px, booking with exact decimals), a master-detail fixture with MS, MSFT, MSTR and AMS (exact matching, server paging and sorting, Columns, Exact values, a held-back answer dropped), the benchmark's 25,000 trades (167 positions: first, middle and last by keyboard and wheel, scrolling both ways, the positions total in both grids at three widths, Show all columns and Restore default columns by keyboard in all three grids, choosing after scrolling), and a lifecycle fixture booked and cancelled through the lifecycle repository (booking Pending with no status or execution time, the actual position, the Status column and filter, Execute and Cancel only on Pending trades, executing by keyboard with Confirm pressed twice, executed elsewhere (409), cancelling by keyboard and twice pressed, cancelled elsewhere (409), choosing among Pending trades, the audit timeline, a late audit answer dropped, both dialogs at three widths); booking with exact decimals now books, then executes; no console errors (the browser's own log lines for the two 409s the checks provoke on purpose are set aside) | `server/scripts/ui-check.ts` |
-| Tools | `server/scripts`: the background process manager with a stand-in application (tokens, reused ids, ports in use, process groups), confirmed termination against a simulated operating system and clock (already exited, exiting during clean-up with EPERM or ESRCH, still alive, refused, a port still answering at the deadline, reused ids and unidentifiable processes never signalled) and on real processes, `check:all` with stand-in steps (order, categories, quick and verbose output, exit codes, one folder per run) and, with stand-in applications and the real clean-up, each unexpected failure: a step or benchmark that throws, an unhandled rejection, a step past its deadline, failures before and after the applications start, clean-up that succeeds, fails or passes its deadline, another program on a reviewer port, its own bookkeeping failing; the supervisor with a real worker process (exit codes 0, 1 and 3, a real uncaught exception that ends the worker and is not resumed from, a real unhandled rejection, the worker killed, blocked past its hard deadline or ending without a summary, crashes after the applications start, after review:07 and after the summary, clean-up refused or past its deadline, another program's record left alone, summaries that cannot be written, the run's own failure-detection copies and a leftover process listed and left alone, Ctrl+C and SIGTERM, and each rule for accepting a worker's result); and the real `npm run check:all` entry point in a process of its own (it loads, refuses an unknown option with exit code 2 and starts nothing, and passes on the supervisor's result), the failure-detection verdicts and real copies that do not compile, lack the text to change or time out (and real client copies: a change detected by the frontend's tests, a Vue template that no longer type-checks under `vue-tsc`, the working source untouched), the documentation checks on documents written to drift, the ESLint ignores, seeding and clearing, dataset version 2 (exactly 25,000 trades, a pinned fingerprint, 167 open positions recalculated trade by trade, long and short, trade counts per symbol), both benchmarks' scenarios and response checks (`perf:api` on a real API), the process probe (a real other process, an exited id, Linux thread ids), the browser search on described Windows, Linux, WSL, macOS and sandbox machines, the UI checks' datasets and test server, and the reviewer workflow on a temporary folder: setup and safe reruns, recognising datasets by fingerprint and naming an earlier version, preserving and replacing a database in a verified backup (restorable, never while in use, never a file that is not a Trade Blotter database), scratch bookings kept, dependencies, a missing or invalid browser, occupied ports, ownership refused for reused ids, other databases, other listeners and applications that do not answer as the Trade Blotter, stopping only confirmed applications, clean-up after an earlier failure, run ids and the log history (a previous run's FAIL never in a new run, NOT RUN and INTERRUPTED steps, order, attempts, data untouched), functional checks failing against other data, and the development database never changed | `server/test/scripts/` |
+| Frontend | Vitest, Vue Test Utils and jsdom, with the real stores and API client and only `fetch` replaced by a scripted fake API; tests run in `America/New_York` so daylight-saving cases are real: form validation, side choice, exact decimal text sent and shown, no status or execution time offered or sent, the Trade Details dialog (focus, confirmation focus on the safe choice, inertness, one request, every refusal, refresh), Execute and Cancel only on Pending trades, field errors from the server, network and server failures, list order, loading, empty and error states, refresh after booking, long and short positions, accessibility attributes and focus, and the client's import boundary; the page contract and its validation, both pagers, Previous and Next with focus, page sizes, first, middle, last and empty pages, header sorting both ways, filters that apply automatically, reset rules, requests answered out of order, the three booking messages; the tabs (keys, ARIA, state kept, one load); column widths (keys, drag, least widths, reset, fit) and visibility (defaults, essential columns, order, restore, widths kept); the master-detail (the exact-symbol query, selection by pointer and keyboard, paging, sorting, late answers dropped, other-symbol answers refused, states, booking reloads); two-place money against an independent BigInt reference, and Exact values | `client/test/` |
+| Real browser | `npm run check:ui`: the built frontend and the API in this process on throwaway databases, driven in headless Chrome, Edge or Chromium over the DevTools protocol with real mouse, wheel and key input; 72 checks in four parts: a 40-position fixture (tabs, the 25-row grid, sticky header, resizing and sorting on every data column including Direction, layouts at 1280, 768 and 390 px, booking with exact decimals), a master-detail fixture with MS, MSFT, MSTR and AMS (exact matching, independent searches, server paging and sorting on every data column including from page 2, Columns, Exact values, a held-back answer dropped, arrow keys selecting the row they land on, a search or Clear All Filters clearing a hidden selection, Copy Trade ID, automatic dates typed one digit at a time with the `/trades/page` requests counted, Trade History sorting on Side, Status, Notional, Created at and Updated at from page 2, Trade History column resizing from the keyboard then Reset column widths, helper text on a full row), the benchmark's 25,000 trades (162 open Executed positions: first, middle and last by keyboard and wheel, scrolling both ways, the positions total in both grids at three widths, Show all columns and Restore default columns by keyboard in all three grids, choosing after scrolling), and a lifecycle fixture booked and cancelled through the lifecycle repository (booking Pending with no status or execution time, the actual position, the Status column, Execute and Cancel only on Pending trades with confirmation, executing by keyboard with Confirm pressed twice, executed elsewhere (409), cancelling by keyboard and twice pressed, cancelled elsewhere (409), choosing among Pending trades, the audit timeline, a late audit answer dropped, both dialogs at three widths); booking with exact decimals now books, then executes; no console errors (the browser's own log lines for the two 409s the checks provoke on purpose are set aside) | `server/scripts/ui-check.ts` |
+| Tools | `server/scripts`: the background process manager with a stand-in application (tokens, reused ids, ports in use, process groups), confirmed termination against a simulated operating system and clock (already exited, exiting during clean-up with EPERM or ESRCH, still alive, refused, a port still answering at the deadline, reused ids and unidentifiable processes never signalled) and on real processes, `check:all` with stand-in steps (order, categories, quick and verbose output, exit codes, one folder per run) and, with stand-in applications and the real clean-up, each unexpected failure: a step or benchmark that throws, an unhandled rejection, a step past its deadline, failures before and after the applications start, clean-up that succeeds, fails or passes its deadline, another program on a reviewer port, its own bookkeeping failing; the supervisor with a real worker process (exit codes 0, 1 and 3, a real uncaught exception that ends the worker and is not resumed from, a real unhandled rejection, the worker killed, blocked past its hard deadline or ending without a summary, crashes after the applications start, after review:07 and after the summary, clean-up refused or past its deadline, another program's record left alone, summaries that cannot be written, the run's own failure-detection copies and a leftover process listed and left alone, Ctrl+C and SIGTERM, and each rule for accepting a worker's result); and the real `npm run check:all` entry point in a process of its own (it loads, refuses an unknown option with exit code 2 and starts nothing, and passes on the supervisor's result for a quick pass, a fail and a crash; a finished worker's pass, fail and incomplete stay in the supervisor tests), the failure-detection verdicts and real copies that do not compile, lack the text to change or time out (and real client copies: a change detected by the frontend's tests, a Vue template that no longer type-checks under `vue-tsc`, the working source untouched), the documentation checks on documents written to drift, the ESLint ignores, seeding and clearing, dataset version 3 (exactly 25,000 trades, a pinned fingerprint, 179 listed positions and 162 open Executed positions recalculated trade by trade, long and short, trade counts per symbol), both benchmarks' scenarios and response checks (`perf:api` on a real API), the process probe (a real other process, an exited id, Linux thread ids), the browser search on described Windows, Linux, WSL, macOS and sandbox machines, the UI checks' datasets and test server, and the reviewer workflow on a temporary folder: setup and safe reruns, recognising datasets by fingerprint and naming an earlier version, preserving and replacing a database in a verified backup (restorable, never while in use, never a file that is not a Trade Blotter database), scratch bookings kept, seeded Pending trades on scratch kept after execute or cancel, a changed booking still replaced, dependencies, a missing or invalid browser, occupied ports, ownership refused for reused ids, other databases, other listeners and applications that do not answer as the Trade Blotter, stopping only confirmed applications, clean-up after an earlier failure, run ids and the log history (a previous run's FAIL never in a new run, NOT RUN and INTERRUPTED steps, order, attempts, data untouched), functional checks failing against other data, and the development database never changed | `server/test/scripts/` |
 
 Every test database lives in its own temporary folder and is removed afterwards. Tests start
 processes only through `server/test/support/child-process.ts` (`test-isolation.test.ts` fails on
@@ -1681,7 +1758,7 @@ start by its handle or its token, never by a bare process id or port.
 
 ### Verification: check:all
 
-`npm run check:all` (`server/scripts/check-all-main.ts`; the verification is `server/scripts/check-all.ts`) is every verification in one command. It adds
+`npm run check:all` (`--import` of `require-runtime.ts`, then `server/scripts/check-all-main.ts`; the verification is `server/scripts/check-all.ts`) is every verification in one command. It adds
 no second implementation of the reviewer workflow: it calls `runReviewStep` for each step, so each
 of `review:01` to `review:07` makes exactly the checks and assertions it makes on its own, and the
 individual commands stay as they are. What it adds:
@@ -1765,19 +1842,22 @@ individual commands stay as they are. What it adds:
   `AssertionError`. A failing control, missing text, a type error, a test file that cannot be
   collected, a timeout, or failures of another kind (a `TypeError` from the code, an error thrown by
   a test helper) are each a FAIL, never a detection.
-- **Documentation consistency** (`docs-check.ts`, also `npm run check:docs`): the endpoints in the
-  documents against the registered routes (built in memory, nothing listens), the OpenAPI schemas
-  and query parameters against `client/src/api/contracts.ts`, every `npm run` script named, the UI
-  labels README quotes against `client/src`, the business rules the documents state (input range,
-  decimal places, the position limit, page sizes, sort fields, sides, the reviewer datasets, the
-  Node.js range and verified versions) against the constants that enforce them, every linked file
-  and screenshot, the test counts against this run's totals (a dated count that differs is a WARN,
-  an undated one a FAIL), and README's benchmark figures against the application source
-  fingerprint they name (another fingerprint is a WARN).
-- **The result.** `PASSED` (exit 0) only for a full run with no FAIL; `--quick` leaves out step 06,
+- **Documentation consistency** (`docs-check.ts`, also `npm run check:docs`): the endpoints in
+  README, setup, architecture, known issues and the roadmap against the registered routes (built
+  in memory, nothing listens), the OpenAPI schemas and query parameters against
+  `client/src/api/contracts.ts`, every `npm run` script named, the UI labels README quotes against
+  `client/src`, the business rules the documents state (input range, decimal places, the position
+  limit, page sizes, sort fields, sides, the reviewer datasets, the Node.js range and verified
+  versions) against the constants that enforce them, every linked file and screenshot, the test
+  counts against this run's totals (a dated count that differs is a WARN, an undated one a FAIL),
+  and README's benchmark figures against the application source fingerprint they name (another
+  fingerprint is a WARN).
+- **The result.**   `PASSED` (exit 0) only for a full run with no FAIL; `--quick` leaves out step 06,
   lists it under "Not run", and at best ends `QUICK PASSED` (exit 0), never as complete
   verification; any FAIL is `FAILED` (exit 1); a required part that could not run (no browser) is
-  `INCOMPLETE` (exit 3).
+  `INCOMPLETE` (exit 3). `--deadline-scale <n>` multiplies `STEP_DEADLINES_MS`, `PHASE_LIMITS_MS`
+  and `GRACE_MS`. An individual command that meets an unhandled rejection prints the error and
+  `RESULT: FAILED (exit code 1)`.
 
 **Confirmed termination.** Stopping a process the tools or the tests started
 (`lifecycle.ts`, `terminateOwned`) never relies on the process id alone, because Windows and Linux
@@ -1789,7 +1869,9 @@ be ours it is waited for, within a bounded time, and it counts as gone only when
 its exit, signal 0 answers ESRCH, or its command line, or failing that its executable's name, shows
 the id now belongs to another program. Then every port it listened on must stop answering. A
 process still running at the deadline, one that refused SIGKILL, one that could not be identified,
-or a port still answering fails with every observation made, in order. `app:stop` (on Windows) and
+or a port still answering fails with every observation made, in order. `processStatuses` uses the
+same rule when it lists recorded applications: a living process whose command line cannot be read
+and whose executable is not Node is reused, not unverified. `app:stop` (on Windows) and
 the tests' clean-up both use it. The clean-up of `review.test.ts` and `lifecycle.test.ts` used to
 send SIGKILL to any process holding a recorded id, after the test's own stop had already confirmed
 that process gone. The intermittent `kill EPERM` seen there on 2026-11-20 fits an id reused in

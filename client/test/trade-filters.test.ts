@@ -36,7 +36,7 @@ function errors(overrides: Partial<TradeFilters>, offsetAt: OffsetAt = NEW_YORK)
 
 describe('trade filters: building the query', () => {
   it('gives an empty query for the defaults: no filter', () => {
-    expect(DEFAULT_TRADE_FILTERS).toEqual({ symbol: '', side: '', fromDate: '', toDate: '' })
+    expect(DEFAULT_TRADE_FILTERS).toEqual({ symbol: '', exactSymbol: false, side: '', fromDate: '', toDate: '' })
     expect(query({})).toEqual({})
   })
 
@@ -75,6 +75,8 @@ describe('trade filters: building the query', () => {
   it('combines every filter, and never includes a sort: the column headers set it', () => {
     expect(query({ symbol: 'ms', side: 'Sell', fromDate: '2026-03-08', toDate: '2026-11-01' }))
       .toEqual({ symbol: 'ms', side: 'Sell', executedFrom: '2026-03-08T05:00:00.000Z', executedTo: '2026-11-02T04:59:59.999Z' })
+    expect(query({ symbol: 'ms', exactSymbol: true })).toEqual({ symbol: 'ms', symbolMatch: 'exact' })
+    expect(query({ exactSymbol: true })).toEqual({})
   })
 })
 
@@ -107,13 +109,18 @@ describe('trade filters: labels', () => {
   it('names the sort fields as the page shows them', () => {
     expect(SORT_FIELDS.map((field) => [field.value, field.label])).toEqual([
       ['executedAt', 'Execution date'], ['symbol', 'Symbol'], ['quantity', 'Quantity'], ['price', 'Price'],
+      ['side', 'Side'], ['status', 'Status'], ['notional', 'Notional'], ['createdAt', 'Created at'], ['updatedAt', 'Updated at'],
+      ['bookingSequence', 'Booking sequence'], ['id', 'Trade ID'],
     ])
   })
 
   it('offers newest or oldest first for the execution date, and ascending or descending otherwise', () => {
     expect(sortDirections('executedAt')).toEqual([{ value: 'desc', label: 'Newest first' }, { value: 'asc', label: 'Oldest first' }])
-    for (const field of ['symbol', 'quantity', 'price'] as const) {
+    for (const field of ['symbol', 'quantity', 'price', 'side', 'status', 'notional', 'bookingSequence', 'id'] as const) {
       expect(sortDirections(field)).toEqual([{ value: 'asc', label: 'Ascending' }, { value: 'desc', label: 'Descending' }])
+    }
+    for (const field of ['createdAt', 'updatedAt'] as const) {
+      expect(sortDirections(field)).toEqual([{ value: 'desc', label: 'Newest first' }, { value: 'asc', label: 'Oldest first' }])
     }
   })
 
@@ -172,6 +179,10 @@ describe('trade filters: whether a booked trade matches the applied filters', ()
   it('matches the symbol search anywhere, normalised as the API does: trimmed, NFC and upper case', () => {
     for (const symbol of ['brk', ' rk.b ', 'K.', 'BRK.B']) expect(tradeMatchesFilters(trade(), { symbol })).toBe(true)
     expect(tradeMatchesFilters(trade(), { symbol: 'brkb' })).toBe(false)
+    expect(tradeMatchesFilters(trade(), { symbol: 'BRK', symbolMatch: 'exact' })).toBe(false)
+    expect(tradeMatchesFilters(trade(), { symbol: 'brk.b', symbolMatch: 'exact' })).toBe(true)
+    expect(tradeMatchesFilters(trade({ symbol: 'MSFT' }), { symbol: 'MS', symbolMatch: 'exact' })).toBe(false)
+    expect(tradeMatchesFilters(trade({ symbol: 'MS' }), { symbol: 'ms', symbolMatch: 'exact' })).toBe(true)
     // "e" followed by a combining acute accent composes to the É the API stores.
     expect(tradeMatchesFilters(trade({ symbol: 'ÉCOLE' }), { symbol: `e${String.fromCodePoint(0x301)}co` })).toBe(true)
     expect(tradeMatchesFilters(trade({ symbol: 'ECOLE' }), { symbol: 'É' })).toBe(false)

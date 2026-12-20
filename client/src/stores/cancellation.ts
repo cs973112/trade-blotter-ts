@@ -45,11 +45,11 @@ export function cancellationProblem(error: unknown): CancellationProblem {
 }
 
 /**
- * The one cancellation dialog: opened for a trade (a row's Cancel button in Trade Details), or for a
- * symbol (Trade Details), when the Pending trades of that symbol are loaded to choose from. Each opening is a
- * session: an answer that arrives for an earlier session (the dialog was closed or opened again
- * meanwhile) is dropped, so it never changes what is shown. While a cancellation is being sent the
- * dialog cannot be closed and a second one is not sent.
+ * The cancellation dialog for a symbol in Trade Details: the Pending trades of that symbol are
+ * loaded to choose from. A single Pending trade is offered on its own. Each opening is a session:
+ * an answer that arrives for an earlier session (the dialog was closed or opened again meanwhile)
+ * is dropped, so it never changes what is shown. While a cancellation is being sent the dialog
+ * cannot be closed and a second one is not sent.
  *
  * Only the reason is sent. The server sets the actors (Admin), the time and the cancellation record;
  * the page never supplies or overrides them.
@@ -58,7 +58,7 @@ export const useCancellationStore = defineStore('cancellation', () => {
   const open = ref(false)
   const context = ref<CancellationContext>('history')
   const symbol = ref<string>()
-  /** The Pending trades offered: one when opened for a trade. */
+  /** The Pending trades offered: those of the chosen symbol. */
   const candidates = ref<Trade[]>([])
   /** The symbol has more Pending trades than were offered. */
   const more = ref(false)
@@ -86,14 +86,6 @@ export const useCancellationStore = defineStore('cancellation', () => {
     problem.value = undefined
     submitting.value = false
     return session
-  }
-
-  /** Opens the dialog for one trade. A trade that is not Pending opens nothing. */
-  function openFor(trade: Trade, where: CancellationContext, element: HTMLElement | null = null): void {
-    if (!isCancellable(trade)) return
-    begin(where, element)
-    symbol.value = trade.symbol
-    candidates.value = [trade]
   }
 
   /** Opens the dialog for a symbol, and loads its Pending trades to choose from. */
@@ -156,6 +148,6 @@ export const useCancellationStore = defineStore('cancellation', () => {
 
   return {
     open, context, symbol, candidates, more, loading, loadError, submitting, problem, outcome, opener,
-    openFor, openForSymbol, close, confirm, dismissOutcome,
+    openForSymbol, close, confirm, dismissOutcome,
   }
 })

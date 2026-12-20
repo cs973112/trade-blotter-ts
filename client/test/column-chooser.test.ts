@@ -176,7 +176,7 @@ describe('the Columns control', () => {
     return wrapper
   }
 
-  const headers = (panel: VueWrapper): string[] => panel.findAll('thead th .column-label').map((cell) => cell.text())
+  const headers = (panel: VueWrapper): string[] => panel.findAll('thead th').map((cell) => (cell.find('.sort-button').exists() ? cell.find('.sort-button').text() : cell.find('.column-label').text()).split(/[↑↓↕]/)[0] ?? '')
 
   it('opens a labelled list of the grid\'s columns, the essential one checked and fixed, and moves focus into it', async () => {
     const panel = await showPositions()
@@ -267,7 +267,9 @@ const boxStates = (scope: Scope): [string, boolean, boolean][] =>
   scope.findAll<HTMLInputElement>('.column-chooser-panel input[type="checkbox"]')
     .map((box) => [box.attributes('data-column') ?? '', box.element.checked, box.element.disabled])
 const gridHeaders = (scope: Scope): string[] =>
-  scope.findAll('thead th').map((cell) => cell.find('.column-label').exists()
+  scope.findAll('thead th').map((cell) => cell.find('.sort-button').exists()
+    ? (cell.find('.sort-button').text().split(/[↑↓↕]/)[0] ?? '')
+    : cell.find('.column-label').exists()
     ? cell.find('.column-label').text()
     : (cell.find('.sort-button').element.firstChild?.textContent ?? '').trim())
 
@@ -337,7 +339,7 @@ describe('Show all columns: the Trading Positions grid', () => {
     expect(panel.find('.column-chooser-panel').isVisible()).toBe(true)
     expect(document.activeElement).toBe(button.element)
     expect(button.attributes('aria-disabled')).toBe('true')
-    expect(panel.find('tbody tr').findAll('th, td').map((cell) => cell.text())).toEqual(['AAPL', 'Short', '-10', '187.12, exactly 187.125'])
+    expect(panel.find('tbody tr').findAll('th, td').map((cell) => cell.text())).toEqual(['AAPL', 'Short', '-10.00', '187.12, exactly 187.125'])
     expect(panel.text()).not.toMatch(/Pending net|Projected net/)
   })
 

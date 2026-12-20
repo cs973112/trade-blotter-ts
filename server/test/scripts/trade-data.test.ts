@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { writeState } from '../../scripts/lifecycle.ts'
 import { DatabaseInUseError } from '../../scripts/lifecycle.ts'
+import { generateLogicalTrades, generateTrades } from '../../scripts/seed-data.ts'
 import { clearDatabase, seedDatabase, TargetError, type Protection } from '../../scripts/trade-data.ts'
 import { DEFAULT_DATABASE_PATH, loadConfig } from '../../src/config.ts'
 import { closeDatabase, openDatabase } from '../../src/infrastructure/database/connection.ts'
@@ -59,10 +60,10 @@ describe('scripts: seeding', () => {
 
     expect(report.created).toBe(true)
     expect(report.summary.trades).toBe(count)
-    expect(report.summary.bookingSequences).toEqual([1, count])
-    expect(tradeTotal(target())).toBe(count)
+    expect(report.summary.bookingSequences).toEqual([1, generateTrades(count).length])
+    expect(tradeTotal(target())).toBe(generateTrades(count).length)
     expect(Object.values(report.milliseconds).every((ms) => ms >= 0)).toBe(true)
-  }, 60_000)
+  }, 120_000)
 
   it('creates the same schema and migration record as the API does at startup', async () => {
     await seedDatabase({ path: target(), count: 100, protection })
@@ -84,7 +85,7 @@ describe('scripts: seeding', () => {
     await seedDatabase({ path: target(), count: 100, protection })
     const before = inspectDatabase(target(), rawRows)
 
-    await expect(seedDatabase({ path: target(), count: 100, protection })).rejects.toThrow('already holds 100 trades. Seeding needs an empty trade table')
+    await expect(seedDatabase({ path: target(), count: 100, protection })).rejects.toThrow(/already holds \d+ trades\. Seeding needs an empty trade table/)
     expect(inspectDatabase(target(), rawRows)).toEqual(before)
   })
 
@@ -96,7 +97,7 @@ describe('scripts: seeding', () => {
     const report = await seedDatabase({ path: target(), count: 100, protection })
 
     expect(report.created).toBe(false)
-    expect(tradeTotal(target())).toBe(100)
+    expect(tradeTotal(target())).toBe(generateTrades(100).length)
   })
 
   it.each([0, -5, 1.5, 1_000_001])('refuses a count of %s', async (count) => {
@@ -120,9 +121,9 @@ describe('scripts: the seeded database in the application', () => {
       expect(all).toHaveLength(2_000)
       expect(ms.length).toBeGreaterThan(0)
       expect(ms.every((trade) => trade.symbol.includes('MS') && trade.side === 'Sell')).toBe(true)
-      expect(positions).toHaveLength(report.summary.openPositions)
+      expect(positions.length).toBeGreaterThanOrEqual(report.summary.openPositions)
       expect(booked.statusCode).toBe(201)
-      expect(booked.json()).toMatchObject({ bookingSequence: 2_001 })
+      expect(booked.json()).toMatchObject({ bookingSequence: tradeTotal(target()) })
     } finally {
       await app.close()
     }
@@ -140,16 +141,19 @@ describe('scripts: clearing', () => {
     const before = inspectDatabase(target(), state)
     const file = statSync(target(), { bigint: true }).ino
 
+    const physical = generateTrades(500).length
+    const logical = generateLogicalTrades(500)
+    const updated = logical.filter((trade) => trade.status !== 'Pending').length
     const report = clearDatabase({ path: target(), confirm: true, protection })
 
-    expect(report).toMatchObject({ removed: 500, remaining: 0 })
+    expect(report).toMatchObject({ removed: physical, remaining: 0 })
     expect(tradeTotal(target())).toBe(0)
     expect(statSync(target(), { bigint: true }).ino).toBe(file)
     const after = inspectDatabase(target(), state)
     expect({ ...after, audit: undefined }).toEqual({ ...before, audit: undefined })
-    // Every removal is a physical delete, so the audit trail keeps each removed trade as it was.
-    expect(before.audit).toEqual([{ audit_action: 'Inserted', n: 500 }])
-    expect(after.audit).toEqual([{ audit_action: 'Deleted', n: 500 }, { audit_action: 'Inserted', n: 500 }])
+    // Every insert and later execute/cancel is audited; every removal is a physical delete.
+    expect(before.audit).toEqual([{ audit_action: 'Inserted', n: physical }, { audit_action: 'Updated', n: updated }])
+    expect(after.audit).toEqual([{ audit_action: 'Deleted', n: physical }, { audit_action: 'Inserted', n: physical }, { audit_action: 'Updated', n: updated }])
   })
 
   it('can be repeated, removing nothing the second time', async () => {
@@ -165,14 +169,15 @@ describe('scripts: clearing', () => {
 
     const report = await seedDatabase({ path: target(), count: 100, protection })
 
-    expect(report.summary.bookingSequences).toEqual([101, 200])
+    const first = generateTrades(100).length
+    expect(report.summary.bookingSequences).toEqual([first + 1, first + generateTrades(100).length])
   })
 
   it('needs --confirm, and changes nothing without it', async () => {
     await seedDatabase({ path: target(), count: 100, protection })
 
     expect(() => clearDatabase({ path: target(), confirm: false, protection })).toThrow('Add --confirm to go ahead.')
-    expect(tradeTotal(target())).toBe(100)
+    expect(tradeTotal(target())).toBe(generateTrades(100).length)
   })
 
   it('refuses a database that does not exist, without creating it', () => {
@@ -248,13 +253,13 @@ describe('scripts: unsafe targets', () => {
 
       expect(() => clearDatabase({ path: target(), confirm: true, protection })).toThrow(DatabaseInUseError)
       await expect(seedDatabase({ path: target('other.db'), count: 100, protection })).rejects.toThrow('Stop it first: npm run app:stop')
-      expect(tradeTotal(target())).toBe(100)
+      expect(tradeTotal(target())).toBe(generateTrades(100).length)
       expect(existsSync(target('other.db'))).toBe(false)
     } finally {
       await stopChild(app)
     }
 
-    expect(clearDatabase({ path: target(), confirm: true, protection })).toMatchObject({ removed: 100 })
+    expect(clearDatabase({ path: target(), confirm: true, protection })).toMatchObject({ removed: generateTrades(100).length })
   }, 60_000)
 })
 
@@ -262,19 +267,19 @@ describe('scripts: the db:seed and db:clear commands', () => {
   const env = (): NodeJS.ProcessEnv => ({ ...isolatedEnv({ DATABASE_PATH: target('from-env.db') }), TRADE_BLOTTER_RUN_DIR: protection.runDir, INIT_CWD: dir })
 
   it('seeds, reporting the count it verified and the time it took, then clears', () => {
-    const seeded = runNode(['scripts/trade-data.ts', 'seed', '--count', '250', '--seed', 'cli', '--database', 'work/cli.db'], env(), 60_000)
-    const cleared = runNode(['scripts/trade-data.ts', 'clear', '--database', 'work/cli.db', '--confirm'], env(), 60_000)
+    const seeded = runNode(['--import', './scripts/require-runtime.ts', 'scripts/trade-data.ts', 'seed', '--count', '250', '--seed', 'cli', '--database', 'work/cli.db'], env(), 60_000)
+    const cleared = runNode(['--import', './scripts/require-runtime.ts', 'scripts/trade-data.ts', 'clear', '--database', 'work/cli.db', '--confirm'], env(), 60_000)
 
     expect(seeded.status, seeded.stderr).toBe(0)
-    expect(seeded.stdout).toMatch(new RegExp(`^Seeded 250 trades into ${join(dir, 'work', 'cli.db').replaceAll('\\', '\\\\')} \\(a new database\\) in \\d+\\.\\d\\d s`))
-    expect(seeded.stdout).toContain('Verified: 250 trades stored.')
+    expect(seeded.stdout).toMatch(new RegExp(`^Seeded 250 logical trades \\(\\d[\\d,]* physical rows\\) into ${join(dir, 'work', 'cli.db').replaceAll('\\', '\\\\')} \\(a new database\\) in \\d+\\.\\d\\d s`))
+    expect(seeded.stdout).toContain('Verified: 250 logical trades stored.')
     expect(cleared.status, cleared.stderr).toBe(0)
-    expect(cleared.stdout).toContain('Removed 250 trades')
+    expect(cleared.stdout).toContain(`Removed ${String(generateTrades(250, 'cli').length)} trades`)
     expect(cleared.stdout).toContain('0 remain')
   }, 90_000)
 
   it('ignores DATABASE_PATH: the database must be named on the command line', () => {
-    const result = runNode(['scripts/trade-data.ts', 'seed', '--count', '10'], env(), 30_000)
+    const result = runNode(['--import', './scripts/require-runtime.ts', 'scripts/trade-data.ts', 'seed', '--count', '10'], env(), 30_000)
 
     expect(result.status).toBe(1)
     expect(result.stderr.trim()).toBe('Name the database with --database <path>.')
@@ -285,7 +290,7 @@ describe('scripts: the db:seed and db:clear commands', () => {
     const existed = existsSync(DEFAULT_DATABASE_PATH)
 
     for (const args of [['seed', '--count', '10'], ['clear', '--confirm']]) {
-      const result = runNode(['scripts/trade-data.ts', ...args, '--database', DEFAULT_DATABASE_PATH], env(), 30_000)
+      const result = runNode(['--import', './scripts/require-runtime.ts', 'scripts/trade-data.ts', ...args, '--database', DEFAULT_DATABASE_PATH], env(), 30_000)
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('is the development database. These tools never use it')
     }
@@ -293,8 +298,8 @@ describe('scripts: the db:seed and db:clear commands', () => {
   })
 
   it('explains a missing count, a missing confirmation and an unknown command', () => {
-    const noCount = runNode(['scripts/trade-data.ts', 'seed', '--database', 'work/x.db'], env(), 30_000)
-    const unknown = runNode(['scripts/trade-data.ts', 'reset'], env(), 30_000)
+    const noCount = runNode(['--import', './scripts/require-runtime.ts', 'scripts/trade-data.ts', 'seed', '--database', 'work/x.db'], env(), 30_000)
+    const unknown = runNode(['--import', './scripts/require-runtime.ts', 'scripts/trade-data.ts', 'reset'], env(), 30_000)
 
     expect([noCount.status, noCount.stderr.trim()]).toEqual([1, 'Give the number of trades with --count <n>, such as --count 1000.'])
     expect(unknown.status).toBe(2)

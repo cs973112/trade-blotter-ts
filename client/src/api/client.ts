@@ -105,6 +105,8 @@ function toTrade(value: unknown): Trade {
   ) {
     throw unexpected()
   }
+  if ((status === 'Pending' || status === 'Cancelled') && executedAt !== null) throw unexpected()
+  if (status === 'Executed' && executedAt === null) throw unexpected()
   return {
     id, bookingSequence: Number(bookingSequence), symbol, side, quantity, price, notional, status, executedAt, createdAt, updatedAt,
     createdBy, updatedBy, originalTradeId, cancellationReason, cancellationTradeId,
@@ -376,7 +378,7 @@ export const api = {
     return toAuditPage(await request(`/trades/${encodeURIComponent(id)}/audit?${parameters.toString()}`), asked)
   },
 
-  /** GET /positions: open positions sorted by symbol, as the API orders them. */
+  /** GET /positions: listed positions sorted by symbol, as the API orders them. */
   async listPositions(): Promise<Position[]> {
     return toList(await request('/positions'), toPosition)
   },

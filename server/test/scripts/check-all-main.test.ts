@@ -17,6 +17,9 @@ import { createTempDir, removeTempDir } from '../support/temp-dir.ts'
  * process, cannot see. check-all.ts itself must start nothing. Then the launcher's own code
  * (check-all-main.ts's runCheckAllCommand, in test/support/check-all-launcher.ts) runs the real
  * supervisor with the stand-in worker, and the worker's result must come out as the exit code.
+ * Pass, fail and incomplete from a finished worker are asserted in check-all-supervisor.test.ts;
+ * the launcher keeps one quick pass (so --quick and --verbose reach the supervisor), one fail,
+ * and one crash, which is enough to show the process exit code follows the supervisor.
  */
 
 const SCRIPT = (JSON.parse(readFileSync(join(REPOSITORY_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts['check:all'] ?? ''
@@ -29,7 +32,7 @@ const TIMEOUT = 180_000
 // the command itself 45 s.
 const LAUNCH_TIMEOUT = 60_000
 const COMMAND_DEADLINE = 45_000
-const USAGE = 'Unknown argument --bogus. Usage: npm run check:all [-- --quick] [-- --verbose]'
+const USAGE = 'Unknown argument --bogus. Usage: npm run check:all [-- --quick] [-- --verbose] [-- --deadline-scale <n>]'
 
 const runFolders = (): string[] => (existsSync(RUNS) ? readdirSync(RUNS).sort() : [])
 
@@ -64,7 +67,7 @@ describe('npm run check:all: the configured entry point', () => {
   })
 
   it('is check-all-main.ts, run with node', () => {
-    expect(SCRIPT).toBe('node --disable-warning=ExperimentalWarning server/scripts/check-all-main.ts')
+    expect(SCRIPT).toBe('node --disable-warning=ExperimentalWarning --import ./server/scripts/require-runtime.ts server/scripts/check-all-main.ts')
   })
 
   it('loads the whole command and exits with the usage error (the script as configured)', async () => {
@@ -79,7 +82,7 @@ describe('npm run check:all: the configured entry point', () => {
   }, LAUNCH_TIMEOUT)
 
   it('check-all.ts starts nothing when run or imported: it is not the entry point', () => {
-    const ended = run(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/scripts/check-all.ts', '--bogus'])
+    const ended = run(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', './server/scripts/require-runtime.ts', 'server/scripts/check-all.ts', '--bogus'])
     expect(ended).toMatchObject({ status: 0, stdout: '', stderr: '', timedOut: false })
     expect(runFolders()).toEqual(runsBefore)
   }, LAUNCH_TIMEOUT)
@@ -146,10 +149,8 @@ describe('the launcher runs the supervisor and passes on the result', () => {
   }
 
   it.each([
-    { scenario: 'pass', args: [], code: 0, result: 'PASSED', verdict: 'RESULT: PASSED: complete verification passed (exit code 0)' },
     { scenario: 'pass', args: ['--quick', '--verbose'], code: 0, result: 'QUICK PASSED', verdict: 'RESULT: QUICK PASSED' },
     { scenario: 'fail', args: [], code: 1, result: 'FAILED', verdict: 'RESULT: FAILED (exit code 1)' },
-    { scenario: 'incomplete', args: [], code: 3, result: 'INCOMPLETE', verdict: 'RESULT: INCOMPLETE' },
   ])('$scenario $args: exit code $code, the worker\'s own summary', async ({ scenario, args, code, result, verdict }) => {
     const ended = await launch(scenario, args)
     expect(ended.stderr).not.toContain('unsettled top-level await')

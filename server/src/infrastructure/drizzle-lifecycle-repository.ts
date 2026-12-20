@@ -3,11 +3,11 @@ import { and, asc, count, eq, gte, inArray, lte, or, sql, type SQL } from 'drizz
 import type { AuditEntry, AuditSnapshot, LifecycleTradeRepository } from '../application/ports.ts'
 import { Dec, decimalText } from '../domain/decimal.ts'
 import { executedPositionAfterExecution, executedPositionAfterTrade, pendingPositionAfterTrade } from '../domain/position-summary.ts'
-import { pageWindow, type TradeFilter } from '../domain/trade-query.ts'
+import { compareListOrder, pageWindow, type TradeFilter, type TradeSort } from '../domain/trade-query.ts'
 import { cancelTrade, executeTrade, lifecycleProblems, type LifecycleTrade, type ListedTrade, type NewLifecycleTrade, type TradeStatus } from '../domain/trade-status.ts'
 import type { Database } from './database/connection.ts'
 import { tradeAudit, trades, type NewTradeRow, type TradeRow } from './database/schema.ts'
-import { ordering, planPageRead, storedTimestamp } from './drizzle-trade-repository.ts'
+import { isMemorySort, ordering, planPageRead, storedTimestamp } from './drizzle-trade-repository.ts'
 
 /**
  * Which rows a list reads: the logical trades, every row but the cancellation rows, and those of
@@ -46,8 +46,9 @@ const AUDIT_COLUMNS = {
 }
 
 /**
- * LifecycleTradeRepository on SQLite through Drizzle (M3: persistence only; the API does not use
- * it yet). Every row is a physical row of `trades`; the audit triggers record each write.
+ * LifecycleTradeRepository on SQLite through Drizzle. The API serves Pending, Executed and
+ * Cancelled logical trades, executions, cancellations and the audit history through it. Every
+ * row is a physical row of `trades`; the audit triggers record each write.
  */
 
 const COLUMNS = {
@@ -137,7 +138,9 @@ export function createDrizzleLifecycleRepository(db: Database): LifecycleTradeRe
 
     list({ filter, sort }) {
       return settle(() => db.transaction((tx) => {
-        const rows = tx.select(COLUMNS).from(trades).where(listed(filter)).orderBy(...ordering(sort.field, sort.direction, true)).all()
+        const rows = isMemorySort(sort.field)
+          ? sortStoredByNotional(tx.select(COLUMNS).from(trades).where(listed(filter)).all(), sort)
+          : tx.select(COLUMNS).from(trades).where(listed(filter)).orderBy(...ordering(sort.field, sort.direction, true)).all()
         // Every cancellation, at once: there are as many as cancelled trades.
         const cancellations = tx.select(COLUMNS).from(trades).where(sql`${trades.originalTradeId} is not null`).all()
         return withCancellations(rows, cancellations)
@@ -150,11 +153,17 @@ export function createDrizzleLifecycleRepository(db: Database): LifecycleTradeRe
         const totalCount = tx.select({ count: count() }).from(trades).where(where).get()?.count ?? 0
         const window = pageWindow(page, totalCount)
         if (window === undefined) return { trades: [], totalCount }
-        const plan = planPageRead(window, totalCount, sort.field, filter, () => tx.select({ count: count() }).from(trades).where(LOGICAL).get()?.count ?? 0)
-        const direction = plan.fromEnd ? (sort.direction === 'asc' ? 'desc' : 'asc') : sort.direction
-        const rows = tx.select(COLUMNS).from(trades).where(where)
-          .orderBy(...ordering(sort.field, direction, plan.useSortIndex)).limit(window.limit).offset(plan.skip).all()
-        const ordered = plan.fromEnd ? rows.reverse() : rows
+        let ordered: StoredRow[]
+        if (isMemorySort(sort.field)) {
+          const matched = sortStoredByNotional(tx.select(COLUMNS).from(trades).where(where).all(), sort)
+          ordered = matched.slice(window.offset, window.offset + window.limit)
+        } else {
+          const plan = planPageRead(window, totalCount, sort.field, filter, () => tx.select({ count: count() }).from(trades).where(LOGICAL).get()?.count ?? 0)
+          const direction = plan.fromEnd ? (sort.direction === 'asc' ? 'desc' : 'asc') : sort.direction
+          const rows = tx.select(COLUMNS).from(trades).where(where)
+            .orderBy(...ordering(sort.field, direction, plan.useSortIndex)).limit(window.limit).offset(plan.skip).all()
+          ordered = plan.fromEnd ? rows.reverse() : rows
+        }
         // The cancellations of this page's trades only, through the unique index on original_trade_id.
         const ids = ordered.filter((row) => row.status === 'Cancelled').map((row) => row.id)
         const cancellations = ids.length === 0 ? [] : tx.select(COLUMNS).from(trades).where(inArray(trades.originalTradeId, ids)).all()
@@ -200,6 +209,22 @@ export function createDrizzleLifecycleRepository(db: Database): LifecycleTradeRe
       }, { behavior: 'deferred' }))
     },
   }
+}
+
+/**
+ * Notional is quantity × price and is not a stored column, so matching rows are ordered in memory.
+ * Each row is read into a trade once and its notional is computed once, so a comparison does not
+ * rebuild both trades. The order is the same as compareTrades: notional, then execution time and
+ * booking sequence.
+ */
+function sortStoredByNotional(rows: readonly StoredRow[], sort: TradeSort): StoredRow[] {
+  const keyed = rows.map((row) => {
+    const trade = toLifecycleTrade(row)
+    return { row, trade, notional: trade.quantity.times(trade.price) }
+  })
+  const sign = sort.direction === 'asc' ? 1 : -1
+  keyed.sort((left, right) => sign * (left.notional.comparedTo(right.notional) || compareListOrder(left.trade, right.trade)))
+  return keyed.map((item) => item.row)
 }
 
 /** Each row as a listed trade, with what its cancellation row records when it has one. */

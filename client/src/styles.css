@@ -219,8 +219,6 @@ button:disabled, button[aria-disabled="true"] { cursor: default; opacity: 0.65; 
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
 .trade-filters .field { margin-bottom: 10px; }
 .filter-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
-.filter-actions .button-primary { width: auto; padding: 5px 16px; }
-.filter-pending { margin: 0; }
 
 /* Trade list pages and sortable column headers */
 
@@ -413,11 +411,24 @@ th:not([aria-sort]) .sort-indicator { opacity: 0.55; }
 /* The master as wide as its grid needs, up to about half the page; the details take the rest. */
 .master-detail { display: grid; gap: 20px; grid-template-columns: fit-content(52%) minmax(0, 1fr); align-items: start; }
 .master { display: grid; gap: 10px; min-width: 0; }
+.position-search { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 0 0 10px; }
+.position-search .field { flex: 1 1 160px; min-width: 0; }
+.position-search-hint { flex: 1 1 100%; margin: 0; }
 /*
  * The master is as wide as its grid needs: its help text wraps to that width rather than set it
  * (one line of it would otherwise take the whole half of the page, squeezing the details).
  */
 .master .hint { contain: inline-size; }
+.exact-symbol-option { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; }
+.copy-id { display: inline-flex; align-items: center; gap: 4px; }
+.copy-trade-id.is-copied { color: var(--ok, #1b7f4e); }
+.copy-id-status { font-size: 0.8rem; color: var(--muted); max-width: 14rem; overflow-wrap: anywhere; }
+/* A failed copy is one line beside the button, whole: the Actions column grows to fit it. */
+.grid-table td:has(.copy-id-failed) { overflow: visible; }
+.copy-id-failed { max-width: none; white-space: nowrap; }
+.trade-filters .exact-symbol-option { margin-top: 6px; }
+.copy-id-failed { color: var(--error); }
+.dialog-confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
 .to-details { display: none; justify-self: start; }
 .position-summary { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 12px; }
 .position-summary > div { min-width: 0; }

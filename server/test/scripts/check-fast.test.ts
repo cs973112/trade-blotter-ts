@@ -46,7 +46,7 @@ describe('check:fast: what it runs', () => {
   const workspaceScripts = (workspace: string) => (JSON.parse(readFileSync(join(REPOSITORY_ROOT, workspace, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts
 
   it('is the npm script check:fast, and runs only the project\'s own npm scripts, in four groups, only the static checks at once', () => {
-    expect(scripts['check:fast']).toBe('node --disable-warning=ExperimentalWarning server/scripts/check-fast.ts')
+    expect(scripts['check:fast']).toBe('node --disable-warning=ExperimentalWarning --import ./server/scripts/require-runtime.ts server/scripts/check-fast.ts')
     expect(FAST_GROUPS.map((group) => group.map((fast) => fast.id))).toEqual([
       ['lint', 'typecheck', 'build', 'schema', 'docs'], ['server-app-tests'], ['client-tests'], ['server-tooling-tests'],
     ])
@@ -102,7 +102,8 @@ describe('check:fast: how it runs and reports', () => {
     expect(c[0]).toBeGreaterThanOrEqual(Math.max(a[1], b[1]))
     expect(JSON.parse(readFileSync(join(dir, 'summary.json'), 'utf8'))).toMatchObject({ tool: 'check:fast', runId: 'test-run', result: 'PASSED', exitCode: 0 })
     expect(printed.at(-1)).toBe('RESULT: PASSED (exit code 0): development feedback only; npm run check:all is the acceptance')
-    expect(printed).toContain('Summary of run test-run: 3 PASS, 0 FAIL, 0 NOT RUN in 0.3 s')
+    // Duration depends on the scheduler: the delays are 300 ms, but a loaded machine can take longer.
+    expect(printed.some((line) => /^Summary of run test-run: 3 PASS, 0 FAIL, 0 NOT RUN in \d+\.\d s$/.test(line))).toBe(true)
   })
 
   it('fails the run on a failed check, finishes its group, and reports every later check as not run', async () => {

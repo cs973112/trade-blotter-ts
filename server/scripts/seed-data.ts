@@ -2,18 +2,22 @@ import { createHash } from 'node:crypto'
 
 import { Dec, decimalText, type Dec as Decimal } from '../src/domain/decimal.ts'
 import { DEFAULT_SYMBOL_MAX_LENGTH } from '../src/domain/symbol.ts'
-import { toUtcTimestamp } from '../src/domain/timestamp.ts'
-import { createTrade, validateExecutedTradeRequest, type NewTrade, type TradeSide } from '../src/domain/trade.ts'
+import { toUtcTimestamp, type UtcTimestamp } from '../src/domain/timestamp.ts'
+import { validateTradeRequest, type TradeSide } from '../src/domain/trade.ts'
+import {
+  bookTrade, cancelTrade, executeTrade, type NewLifecycleTrade, type TradeStatus,
+} from '../src/domain/trade-status.ts'
 
 /**
  * Deterministic sample trades for trying the application with realistic volumes. The same count
  * and seed always give the same trades: ids, timestamps and every digit.
  *
- * Each trade is a historical Executed trade, built through validateExecutedTradeRequest and createTrade,
- * so it is valid and normalised by the domain's own rules. The generator tracks only each
- * symbol's net quantity, to choose quantities that open, increase, reduce, close or cross a
- * position; average costs and the position limit are left to the domain (see summariseTrades in
- * trade-data.ts, which checks them).
+ * `--count` is the number of logical trades. Each is booked Pending through the domain's own
+ * rules, then left Pending, executed, or cancelled, so Executed and Cancelled trades have the
+ * Pending booking that produced them. The generator tracks only each symbol's Executed net, to
+ * choose quantities that open, increase, reduce, close or cross a position; average costs and
+ * the position limit are left to the domain (see summariseTrades in trade-data.ts, which checks
+ * them). When the count is at least 100, MS is present and its Executed net is not zero.
  */
 
 export const DEFAULT_SEED = 'trade-blotter'
@@ -26,8 +30,12 @@ export const DEFAULT_SEED = 'trade-blotter'
  *   1: 24 symbols (18 open positions in the 25,000-trade benchmark).
  *   2: 181 symbols, some traded thousands of times and some a handful (167 open positions in the
  *      25,000-trade benchmark, long and short).
+ *   3: the same symbols, with Pending and Cancelled trades as well as Executed ones. Each Executed
+ *      or Cancelled trade is booked Pending first. MS keeps a non-zero Executed net when the
+ *      count is at least 100. The 25,000-trade benchmark leaves 162 open Executed positions
+ *      (88 long and 74 short) and lists 179 symbols, 17 of them with only Pending trades.
  */
-export const DATASET_VERSION = 2
+export const DATASET_VERSION = 3
 
 /** The execution window: two years spanning several daylight-saving changes. */
 const FIRST_EXECUTION = Date.parse('2025-01-02T14:30:00.000Z')
@@ -198,52 +206,136 @@ function nextOrder(state: SymbolState, random: Random): { side: TradeSide; quant
   return { side: opposite, quantity: held.plus(lot(random)) } // cross
 }
 
+/** One logical sample trade, already taken through the booking workflow. */
+export interface SeedLogicalTrade {
+  readonly booked: NewLifecycleTrade
+  readonly status: TradeStatus
+  readonly finished: NewLifecycleTrade
+  readonly cancellation: NewLifecycleTrade | undefined
+}
+
+function stamp(ms: number): ReturnType<typeof toUtcTimestamp> {
+  return toUtcTimestamp(new Date(ms))
+}
+
+function statusFor(index: number, count: number, random: Random): TradeStatus {
+  if (count < 3) return index === 0 ? 'Executed' : 'Pending'
+  if (index === 0) return 'Pending'
+  if (index === 1) return 'Cancelled'
+  const roll = random.next()
+  if (roll < 0.04) return 'Pending'
+  if (roll < 0.08) return 'Cancelled'
+  return 'Executed'
+}
+
+function withoutSequence(trade: NewLifecycleTrade & { readonly bookingSequence: number }): NewLifecycleTrade {
+  return {
+    id: trade.id, symbol: trade.symbol, side: trade.side, quantity: trade.quantity, price: trade.price, status: trade.status,
+    executedAt: trade.executedAt, createdAt: trade.createdAt, updatedAt: trade.updatedAt, createdBy: trade.createdBy, updatedBy: trade.updatedBy,
+    originalTradeId: trade.originalTradeId, cancellationReason: trade.cancellationReason,
+  }
+}
+
+function finishTrade(booked: NewLifecycleTrade, status: TradeStatus, at: number, random: Random): SeedLogicalTrade {
+  const stored = { ...booked, bookingSequence: 0 }
+  if (status === 'Pending') return { booked, status, finished: booked, cancellation: undefined }
+  if (status === 'Executed') {
+    const executed = executeTrade(stored, { now: stamp(at) })
+    if (!executed.ok) throw new Error(`Generated an unexecutable trade (${executed.message}); this is a bug in the seeder.`)
+    return { booked, status, finished: withoutSequence(executed.trade), cancellation: undefined }
+  }
+  const cancelled = cancelTrade(stored, { reason: 'Sample cancellation' }, { id: random.uuid(), now: stamp(at) })
+  if (!cancelled.ok) throw new Error(`Generated an uncancellable trade (${cancelled.message}); this is a bug in the seeder.`)
+  return { booked, status, finished: withoutSequence(cancelled.original), cancellation: cancelled.cancellation }
+}
+
+function bookSample(state: SymbolState, side: TradeSide, quantity: Decimal, price: string, bookedAt: number, random: Random): NewLifecycleTrade {
+  const result = validateTradeRequest(
+    { symbol: state.symbol, side, quantity: decimalText(quantity), price },
+    { symbolMaxLength: DEFAULT_SYMBOL_MAX_LENGTH },
+  )
+  if (!result.ok) throw new Error(`Generated an invalid trade (${JSON.stringify(result.errors)}); this is a bug in the seeder.`)
+  return bookTrade(result.value, { id: random.uuid(), now: stamp(bookedAt) })
+}
+
+function msNet(trades: readonly SeedLogicalTrade[]): Decimal {
+  return trades.reduce((net, trade) => {
+    if (trade.status !== 'Executed' || trade.finished.symbol !== 'MS') return net
+    return net.plus(trade.finished.side === 'Buy' ? trade.finished.quantity : trade.finished.quantity.negated())
+  }, ZERO)
+}
+
 /**
- * `count` trades in execution order, executed between 2025-01-02 and 2026-10-30. About one in
- * eight shares its execution time with the trade before it. Each is recorded (createdAt) seconds
- * to minutes after its execution, and a few days later, as if booked late.
+ * `count` logical trades, booked between 2025-01-02 and 2026-10-30. About one in eight shares
+ * its booking time with the trade before it. Each Executed trade is executed a minute after it
+ * was booked; each Cancelled trade is cancelled two minutes after it was booked.
  */
-export function generateTrades(count: number, seed: string = DEFAULT_SEED): NewTrade[] {
+export function generateLogicalTrades(count: number, seed: string = DEFAULT_SEED): SeedLogicalTrade[] {
   if (!Number.isInteger(count) || count < 1) throw new RangeError(`The count must be a positive integer, got ${String(count)}.`)
   const random = createRandom(`${seed}:v${String(DATASET_VERSION)}:${String(count)}`)
   const toState = ([symbol, price, places]: readonly [string, string, number]): SymbolState => ({ symbol, places, price: new Dec(price), lastPrice: undefined, net: ZERO })
   const states = SYMBOLS.map(toState)
   const thin = THIN_SYMBOLS.map(toState)
-  // One trade in eight repeats the previous time, so the others step further to span the window.
   const averageStep = (LAST_EXECUTION - FIRST_EXECUTION) / count / (1 - REPEAT_TIME)
-  const trades: NewTrade[] = []
-  let executed = FIRST_EXECUTION
+  const trades: SeedLogicalTrade[] = []
+  let bookedAt = FIRST_EXECUTION
 
   for (let index = 0; index < count; index++) {
     if (index > 0 && !random.chance(REPEAT_TIME)) {
-      executed = Math.min(LAST_EXECUTION, executed + Math.round(random.next() * 2 * averageStep / 1000) * 1000 + (random.chance(0.1) ? random.integer(1000) : 0))
+      bookedAt = Math.min(LAST_EXECUTION - 120_000, bookedAt + Math.round(random.next() * 2 * averageStep / 1000) * 1000 + (random.chance(0.1) ? random.integer(1000) : 0))
     }
-    // Some symbols trade far more often than others; a few hardly at all.
+    const status = statusFor(index, count, random)
     const state = random.chance(THIN_SHARE) ? random.pick(thin) : states[Math.floor(states.length * random.next() ** 2.2)] ?? states[0]
     if (state === undefined) throw new Error('no symbols')
-    const { side, quantity } = nextOrder(state, random)
+    const { side, quantity } = status === 'Executed' ? nextOrder(state, random) : { side: random.chance(0.5) ? 'Buy' as const : 'Sell' as const, quantity: lot(random) }
     const price = nextPrice(state, random)
-    const recorded = executed + (random.chance(0.03) ? (1 + random.integer(10)) * 86_400_000 : (1 + random.integer(600)) * 1000)
-
-    const result = validateExecutedTradeRequest(
-      { symbol: state.symbol, side, quantity: decimalText(quantity), price, executedAt: new Date(executed).toISOString() },
-      { symbolMaxLength: DEFAULT_SYMBOL_MAX_LENGTH },
-    )
-    if (!result.ok) throw new Error(`Generated an invalid trade (${JSON.stringify(result.errors)}); this is a bug in the seeder.`)
-    trades.push(createTrade(result.value, { id: random.uuid(), now: toUtcTimestamp(new Date(recorded)) }))
+    const booked = bookSample(state, side, quantity, price, bookedAt, random)
+    const finishedAt = bookedAt + (status === 'Cancelled' ? 120_000 : 60_000)
+    trades.push(finishTrade(booked, status, finishedAt, random))
     state.lastPrice = price
-    state.net = state.net.plus(side === 'Buy' ? quantity : quantity.negated())
+    if (status === 'Executed') state.net = state.net.plus(side === 'Buy' ? quantity : quantity.negated())
+  }
+
+  if (count >= 100 && msNet(trades).isZero()) {
+    const ms = states.find((state) => state.symbol === 'MS')
+    const lastExecuted = [...trades].reverse().find((trade) => trade.status === 'Executed')
+    if (ms !== undefined && lastExecuted !== undefined) {
+      const booked = bookSample(ms, 'Buy', new Dec('10'), nextPrice(ms, random), Date.parse(lastExecuted.booked.createdAt), random)
+      const replacement = finishTrade(booked, 'Executed', Date.parse(booked.createdAt) + 60_000, random)
+      const at = trades.lastIndexOf(lastExecuted)
+      trades[at] = replacement
+    }
   }
   return trades
 }
 
+/** Physical rows in booking order: each logical trade, then its cancellation row when it has one. */
+export function generateTrades(count: number, seed: string = DEFAULT_SEED): NewLifecycleTrade[] {
+  return generateLogicalTrades(count, seed).flatMap((trade) => trade.cancellation === undefined ? [trade.finished] : [trade.finished, trade.cancellation])
+}
+
+/** Executed logical trades, with booking sequences in insertion order, for position calculations. */
+export function executedSeedTrades(count: number, seed: string = DEFAULT_SEED): { readonly symbol: string; readonly side: TradeSide; readonly quantity: Decimal; readonly price: Decimal; readonly executedAt: UtcTimestamp; readonly bookingSequence: number }[] {
+  return generateTrades(count, seed).flatMap((trade, index) => trade.status === 'Executed' && trade.executedAt !== null
+    ? [{ symbol: trade.symbol, side: trade.side, quantity: trade.quantity, price: trade.price, executedAt: trade.executedAt, bookingSequence: index + 1 }]
+    : [])
+}
+
 /**
- * A dataset's identity: SHA-256 of its trades in booking order, one line each with its position
- * in that order and every stored field. For a database holding just its seeded dataset this is
- * what perf-api.ts's readSnapshot gives too (it lists trades in trade order, which seeding makes
- * the same as booking order).
+ * A dataset's identity: SHA-256 of its physical rows in booking order, one line each with its
+ * position in that order and every stored field. readSnapshot fingerprints the same rows in the
+ * same order, using each row's booking sequence rather than its position in the list.
  */
 export function datasetFingerprint(trades: readonly StoredTradeText[]): string {
+  const hash = createHash('sha256')
+  trades.forEach((t, index) => {
+    hash.update(`${String(index + 1)}|${t.id}|${t.symbol}|${t.side}|${t.quantity}|${t.price}|${t.executedAt}|${t.createdAt}|${t.updatedAt}|${t.status ?? ''}|${t.originalTradeId ?? ''}\n`)
+  })
+  return hash.digest('hex')
+}
+
+/** Dataset version 2's fingerprint: the fields that version stored, without lifecycle. */
+export function legacyDatasetFingerprint(trades: readonly StoredTradeText[]): string {
   const hash = createHash('sha256')
   trades.forEach((t, index) => {
     hash.update(`${String(index + 1)}|${t.id}|${t.symbol}|${t.side}|${t.quantity}|${t.price}|${t.executedAt}|${t.createdAt}|${t.updatedAt}\n`)
@@ -251,7 +343,7 @@ export function datasetFingerprint(trades: readonly StoredTradeText[]): string {
   return hash.digest('hex')
 }
 
-/** A trade's fields as stored, all text: what toRow gives for a generated trade, and what a database holds. */
+/** A trade's fields as stored, all text: what a generated trade stores, and what a database holds. */
 export interface StoredTradeText {
   readonly id: string
   readonly symbol: string
@@ -261,6 +353,8 @@ export interface StoredTradeText {
   readonly executedAt: string
   readonly createdAt: string
   readonly updatedAt: string
+  readonly status?: string
+  readonly originalTradeId?: string | null
 }
 
 /**
@@ -270,4 +364,14 @@ export interface StoredTradeText {
 export const PREVIOUS_DATASETS: readonly { readonly version: number; readonly seed: string; readonly count: number; readonly fingerprint: string }[] = [
   { version: 1, seed: 'trade-blotter', count: 25_000, fingerprint: '6c9f755de89dce237b070de1ef3249e2ccfdaebce4390ac136fd33e8d467ec38' },
   { version: 1, seed: 'trade-blotter-scratch', count: 120, fingerprint: 'f44f32e2e5f1172cf407bed5660f590475cf208b5a046a9a7f08d6be85b418ac' },
+  { version: 2, seed: 'trade-blotter', count: 25_000, fingerprint: '34f76ee8bb722c7f5e8af1645025b0cb28839b6d59269709aee5d349c6548885' },
+  { version: 2, seed: 'trade-blotter-scratch', count: 120, fingerprint: 'e2e2d238e8623ec899e44282c42a6f21aef083abdbea7cf1bda7c4f476048b0e' },
 ]
+
+/** The stored text of one generated physical row, for fingerprints and comparisons. */
+export function seedRowText(trade: NewLifecycleTrade): StoredTradeText {
+  return {
+    id: trade.id, symbol: trade.symbol, side: trade.side, quantity: decimalText(trade.quantity), price: decimalText(trade.price),
+    executedAt: trade.executedAt ?? '', createdAt: trade.createdAt, updatedAt: trade.updatedAt, status: trade.status, originalTradeId: trade.originalTradeId,
+  }
+}

@@ -22,16 +22,16 @@ export interface TradeDialogProblem {
 }
 
 /**
- * The trade dialog, opened from a row's details button in Trade History or its edit button in Trade
- * Details. It shows the trade; for a Pending trade it offers Execute, Keep Pending, and Cancel with a
- * reason. Opened from Trade History's History button it also shows the trade's audit history
- * (GET /trades/{id}/audit, scope logical), read only. Each opening is a session: an answer that
+ * The trade dialog, opened from a row's Trade Details button in Trade History or Trade Details.
+ * It shows the trade and its audit history (GET /trades/{id}/audit, scope logical), read only; for
+ * a Pending trade it offers Execute, Keep Pending, and Cancel with a reason, each action confirmed
+ * first. Each opening is a session: an answer that
  * arrives for an earlier session (the dialog was closed or opened again meanwhile) is dropped. While
  * an action is being sent the dialog cannot be closed and no second action is sent.
  *
- * It sends what the execution and cancellation dialogs send (the id; the id and the reason), through
- * the same blotter actions, and reports the outcome where those dialogs report theirs: the execution
- * and cancellation stores' outcomes in the panel's context, with the same messages.
+ * It sends the trade's id to execute, or the id and the reason to cancel, through the blotter
+ * actions, and reports the outcome in the panel it was opened from: the execution and cancellation
+ * stores' outcomes, with the same messages.
  */
 export const useTradeDialogStore = defineStore('trade-dialog', () => {
   const open = ref(false)
@@ -42,8 +42,7 @@ export const useTradeDialogStore = defineStore('trade-dialog', () => {
   const problem = ref<TradeDialogProblem>()
   /** The element that opened the dialog, for focus to return to. */
   const opener = ref<HTMLElement | null>(null)
-  /** Whether the audit history is shown, and its first page of entries. */
-  const showsAudit = ref(false)
+  /** The first page of the trade's audit history. */
   const audit = ref<ListState<AuditEntry>>(emptyList())
   /** The entries there are in all, which may be more than one page shows. */
   const auditTotal = ref(0)
@@ -51,10 +50,10 @@ export const useTradeDialogStore = defineStore('trade-dialog', () => {
   let session = 0
 
   /**
-   * Opens the dialog for one trade, whatever its status, from Trade History or Trade Details; with
-   * `withAudit`, its audit history too. An outcome already shown in that panel is dismissed.
+   * Opens the dialog for one trade, whatever its status, from Trade History or Trade Details,
+   * with its audit history. An outcome already shown in that panel is dismissed.
    */
-  function openFor(chosen: Trade, element: HTMLElement | null = null, where: TradeDialogContext = 'history', withAudit = false): void {
+  function openFor(chosen: Trade, element: HTMLElement | null = null, where: TradeDialogContext = 'history'): void {
     session++
     open.value = true
     context.value = where
@@ -62,20 +61,19 @@ export const useTradeDialogStore = defineStore('trade-dialog', () => {
     trade.value = chosen
     submitting.value = undefined
     problem.value = undefined
-    showsAudit.value = withAudit
     audit.value = emptyList()
     auditTotal.value = 0
     const execution = useExecutionStore()
     const cancellation = useCancellationStore()
     if (execution.outcome?.context === where) execution.dismissOutcome()
     if (cancellation.outcome?.context === where) cancellation.dismissOutcome()
-    if (withAudit) void loadAudit()
+    void loadAudit()
   }
 
   /** Loads the first page of the trade's audit history; an answer for an earlier session is dropped. */
   async function loadAudit(): Promise<void> {
     const chosen = trade.value
-    if (chosen === undefined || !showsAudit.value) return
+    if (chosen === undefined) return
     const mine = session
     audit.value = { ...audit.value, loading: true, error: undefined }
     try {
@@ -155,5 +153,5 @@ export const useTradeDialogStore = defineStore('trade-dialog', () => {
     if (problem.value?.reason === true) problem.value = undefined
   }
 
-  return { open, context, trade, submitting, problem, opener, showsAudit, audit, auditTotal, openFor, loadAudit, close, execute, cancel, clearReasonProblem }
+  return { open, context, trade, submitting, problem, opener, audit, auditTotal, openFor, loadAudit, close, execute, cancel, clearReasonProblem }
 })

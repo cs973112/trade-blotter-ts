@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer as createTcpServer, type AddressInfo, type Server } from 'node:net'
 import { basename, dirname, join } from 'node:path'
@@ -11,18 +11,22 @@ import {
   ensureTerminated, isAlive, readState, startApps, StartError, statePath, stopApps, writeState, type AppLaunch, type OwnedProcess,
 } from '../../scripts/lifecycle.ts'
 import { readSnapshot, type BenchmarkResult } from '../../scripts/perf-api.ts'
-import { checkOwnership, startPair, stopPair } from '../../scripts/review-apps.ts'
+import { checkOwnership, startPair, stopPair, storedTradeCount, storedTradeCounts } from '../../scripts/review-apps.ts'
 import { bookingChecks, readOnlyChecks } from '../../scripts/review-checks.ts'
 import {
   EXIT, fingerprintChanges, fingerprintFiles, readBaseline, Report, reviewContext, type FileFingerprint, type ReviewContext, type ReviewPair,
 } from '../../scripts/review-context.ts'
 import { inspectDataset, prepareDatabase } from '../../scripts/review-data.ts'
+import { seedDatabase } from '../../scripts/trade-data.ts'
+import { datasetFingerprint, legacyDatasetFingerprint } from '../../scripts/seed-data.ts'
 import type { UiCheckRun } from '../../scripts/ui-check.ts'
 import {
   dependencyProblems, leftoverUiCheckDatabases, nodeVersionVerdict, stepPerformance, stepSeed, stepSetup, stepStop, stepTests, testCounts, VERIFIED_NODE_VERSIONS,
 } from '../../scripts/review-steps.ts'
 import { loadConfig } from '../../src/config.ts'
 import { closeDatabase, openDatabase } from '../../src/infrastructure/database/connection.ts'
+import { toUtcTimestamp } from '../../src/domain/timestamp.ts'
+import { createDrizzleLifecycleRepository } from '../../src/infrastructure/drizzle-lifecycle-repository.ts'
 import { createDrizzleTradeRepository } from '../../src/infrastructure/drizzle-trade-repository.ts'
 import { createServer } from '../../src/server.ts'
 import { isolatedEnv, runNode, startNode, stopChild } from '../support/child-process.ts'
@@ -43,7 +47,7 @@ const TIMEOUT = 120_000
  * The machine every step test describes: a verified Node.js, whatever runs the tests, so no
  * result depends on the runtime's patch version. The policy itself is tested on its own below.
  */
-const NODE = VERIFIED_NODE_VERSIONS[0]
+const NODE = VERIFIED_NODE_VERSIONS[0] ?? 'v22.21.0'
 const NPM = { npm_config_user_agent: `npm/10.9.4 node/${NODE} win32 x64` }
 const noBrowser = (): BrowserLookup => ({ kind: 'missing', diagnostics: 'CHROME_PATH: not set' })
 const chromeAt = (): BrowserLookup => ({ kind: 'found', path: '/chrome', description: 'Google Chrome' })
@@ -165,37 +169,47 @@ describe('review: results and exit codes', () => {
 })
 
 describe('review 01: the Node.js version policy', () => {
-  it('passes Node.js 22.21.0 only, and fails every other version', () => {
+  it('passes Node.js 22 from 22.13.0 up to 23, and fails every other version', () => {
     const status = (version: string): string => nodeVersionVerdict(version).status
 
-    expect(VERIFIED_NODE_VERSIONS).toEqual(['v22.21.0'])
+    expect(VERIFIED_NODE_VERSIONS).toEqual(['v22.21.0', 'v22.23.5'])
     expect(status('v22.21.0')).toBe('PASS')
-    // Newer 22.x releases, including the formerly verified 22.23.1, are not supported.
-    expect(['v22.21.1', 'v22.22.0', 'v22.22.2', 'v22.23.0', 'v22.23.1', 'v22.24.0'].map(status)).toEqual(Array(6).fill('FAIL'))
-    expect(['v22.20.0', 'v22.13.1', 'v22.0.0'].map(status)).toEqual(Array(3).fill('FAIL'))
+    expect(status('v22.23.5')).toBe('PASS')
+    expect(['v22.13.0', 'v22.13.1', 'v22.20.0', 'v22.21.1', 'v22.22.0', 'v22.22.2', 'v22.23.0', 'v22.23.1', 'v22.23.4', 'v22.24.0'].map(status)).toEqual(Array(10).fill('PASS'))
+    expect(['v22.12.9', 'v22.0.0'].map(status)).toEqual(Array(2).fill('FAIL'))
     expect(['v20.19.0', 'v21.7.3', 'v23.0.0', 'v24.15.0', 'v26.0.0'].map(status)).toEqual(Array(5).fill('FAIL'))
     expect(['22.21.0', 'v22.21', 'v22.21.0-nightly20261101', ''].map(status)).toEqual(Array(4).fill('FAIL'))
   })
 
   it('says why, and what to use, in each message', () => {
-    const use = 'Use Node.js 22.21.0 exactly (npm 10.9.4, SQLite 3.50.4; see .nvmrc).'
+    const use = 'Use Node.js 22.13.0 or later, below 23 (see .nvmrc for the default).'
     expect(nodeVersionVerdict('v22.21.0').detail).toBeUndefined()
-    for (const version of ['v22.23.1', 'v22.20.0', 'v24.15.0']) expect(nodeVersionVerdict(version).detail).toBe(`Only Node.js 22.21.0 is supported. ${use}`)
+    expect(nodeVersionVerdict('v22.23.5').detail).toBeUndefined()
+    expect(nodeVersionVerdict('v22.23.1').detail).toBeUndefined()
+    for (const version of ['v22.12.0', 'v24.15.0']) {
+      expect(nodeVersionVerdict(version).detail).toBe(`Node.js ${version} is outside the supported range >=22.13.0 <23. ${use}`)
+    }
     expect(nodeVersionVerdict('v22.21.0-nightly20261101').detail).toBe(`Not a Node.js release version. ${use}`)
   })
 
-  it('reports 22.21.0 as PASS and any other version as a FAIL that fails the step', async () => {
+  it('reports a supported Node.js version as PASS and any other version as a FAIL that fails the step', async () => {
     const run = async (nodeVersion: string): Promise<Report> => {
       const report = silent()
       await stepSetup(context, report, { env: NPM, nodeVersion, findBrowser: chromeAt })
       return report
     }
 
-    const verified = await run('v22.21.0')
-    expect(lines(verified)).toContain('PASS Node.js v22.21.0 (verified)')
-    expect(verified.exitCode).toBe(EXIT.passed)
+    for (const version of ['v22.21.0', 'v22.23.5']) {
+      const verified = await run(version)
+      expect(lines(verified)).toContain(`PASS Node.js ${version} (verified)`)
+      expect(verified.exitCode).toBe(EXIT.passed)
+    }
 
-    for (const version of ['v22.23.1', 'v22.20.0', 'v20.19.0']) {
+    const nearby = await run('v22.23.1')
+    expect(lines(nearby)).toContain('PASS Node.js v22.23.1 (supported)')
+    expect(nearby.exitCode).toBe(EXIT.passed)
+
+    for (const version of ['v22.12.0', 'v20.19.0']) {
       const unsupported = await run(version)
       expect(lines(unsupported)).toContain(`FAIL Node.js ${version}`)
       expect(unsupported.exitCode).toBe(EXIT.failed)
@@ -228,7 +242,7 @@ describe('review 01: setup', () => {
     await stepSetup(context, report, { env: NPM, nodeVersion: NODE, findBrowser: chromeAt })
 
     expect(context.pairs.map((target) => sha(target.databasePath))).toEqual(before)
-    expect(lines(report)).toContain('PASS Benchmark database exists, kept as it is: its dataset (version 2) of 300 trades')
+    expect(lines(report)).toContain('PASS Benchmark database exists, kept as it is: its dataset (version 3) of 300 trades')
     expect(lines(report)).toContain('PASS Browser for the UI checks and benchmark: /chrome')
     // The copy it inspected is gone: nothing is kept when nothing was replaced.
     expect(existsSync(context.backupsDir) ? readdirSync(context.backupsDir) : []).toEqual([])
@@ -310,8 +324,8 @@ describe('review 02: seed', () => {
     expect(lines(report)[0]).toMatch(/^PASS Benchmark database seeded with its dataset of 300 trades in \d+\.\d s$/)
     expect(lines(report)[1]).toMatch(/^PASS Scratch database seeded with its dataset of 20 trades in \d+\.\d s$/)
     expect(lines(again)).toEqual([
-      'PASS Benchmark database already holds its dataset (version 2) of 300 trades; kept as it is',
-      'PASS Scratch database already holds its dataset (version 2) of 20 trades; kept as it is',
+      'PASS Benchmark database already holds its dataset (version 3) of 300 trades; kept as it is',
+      'PASS Scratch database already holds its dataset (version 3) of 20 trades; kept as it is',
     ])
     expect(context.pairs.map((target) => sha(target.databasePath))).toEqual(seeded)
   }, TIMEOUT)
@@ -326,7 +340,59 @@ describe('review 02: seed', () => {
     await stepSeed(context, report)
 
     expect(await inspectDataset(pair('scratch'))).toEqual({ kind: 'seeded', trades: 21, bookings: 1 })
-    expect(lines(report)).toContain('PASS Scratch database already holds its dataset (version 2) of 20 trades, and 1 booked since; kept as it is')
+    expect(lines(report)).toContain('PASS Scratch database already holds its dataset (version 3) of 20 trades, and 1 booked since; kept as it is')
+  }, TIMEOUT)
+
+  it('keeps a scratch database after a seeded Pending trade is executed or cancelled', async () => {
+    await stepSetup(context, silent(), { env: NPM, nodeVersion: NODE, findBrowser: chromeAt })
+    await stepSeed(context, silent())
+    const db = openDatabase(pair('scratch').databasePath)
+    const repository = createDrizzleLifecycleRepository(db)
+    const pending = (await repository.listAll()).filter((trade) => trade.status === 'Pending' && trade.originalTradeId === null)
+    const toExecute = pending[0]
+    const toCancel = pending[1]
+    if (toExecute === undefined || toCancel === undefined) throw new Error('The scratch dataset needs two Pending trades.')
+    const executed = await repository.execute(toExecute.id, () => toUtcTimestamp(new Date()))
+    const cancelled = await repository.cancel(toCancel.id, { reason: 'Scratch lifecycle' }, { id: randomUUID(), now: toUtcTimestamp(new Date()) })
+    closeDatabase(db)
+    expect(executed.ok).toBe(true)
+    expect(cancelled.ok).toBe(true)
+
+    expect(await inspectDataset(pair('scratch'))).toEqual({ kind: 'seeded', trades: 20, bookings: 0 })
+    const setup = silent()
+    await stepSetup(context, setup, { env: NPM, nodeVersion: NODE, findBrowser: chromeAt })
+    expect(lines(setup).some((line) => line.startsWith('PASS Scratch database exists, kept as it is'))).toBe(true)
+    const seed = silent()
+    await stepSeed(context, seed)
+    expect(lines(seed)).toContain('PASS Scratch database already holds its dataset (version 3) of 20 trades; kept as it is')
+  }, TIMEOUT)
+
+  it('still treats a changed scratch booking as unexpected after a seeded Pending trade was executed', async () => {
+    await stepSeed(context, silent())
+    const db = openDatabase(pair('scratch').databasePath)
+    const repository = createDrizzleLifecycleRepository(db)
+    const pending = (await repository.listAll()).find((trade) => trade.status === 'Pending' && trade.originalTradeId === null)
+    if (pending === undefined) throw new Error('The scratch dataset needs a Pending trade.')
+    expect((await repository.execute(pending.id, () => toUtcTimestamp(new Date()))).ok).toBe(true)
+    closeDatabase(db)
+    const client = new DatabaseSync(pair('scratch').databasePath)
+    client.exec("update trades set quantity = '7.5' where booking_sequence = 3")
+    client.close()
+
+    expect(await inspectDataset(pair('scratch'))).toMatchObject({ kind: 'unexpected' })
+  }, TIMEOUT)
+
+  it('treats an executed seeded Pending trade on the benchmark as unexpected: that database is only ever read', async () => {
+    await stepSetup(context, silent(), { env: NPM, nodeVersion: NODE, findBrowser: noBrowser })
+    await stepSeed(context, silent())
+    const db = openDatabase(pair('benchmark').databasePath)
+    const repository = createDrizzleLifecycleRepository(db)
+    const pending = (await repository.listAll()).find((trade) => trade.status === 'Pending' && trade.originalTradeId === null)
+    if (pending === undefined) throw new Error('The benchmark dataset needs a Pending trade.')
+    expect((await repository.execute(pending.id, () => toUtcTimestamp(new Date()))).ok).toBe(true)
+    closeDatabase(db)
+
+    expect(await inspectDataset(pair('benchmark'))).toMatchObject({ kind: 'unexpected' })
   }, TIMEOUT)
 
   it('never reseeds a benchmark database with trades booked after seeding: step 02 changes nothing and points to step 01', async () => {
@@ -339,7 +405,7 @@ describe('review 02: seed', () => {
 
     await stepSeed(context, report)
 
-    expect(report.lines[0]).toMatchObject({ status: 'FAIL', name: expect.stringContaining('dataset version 2 and 1 more trade') as string })
+    expect(report.lines[0]).toMatchObject({ status: 'FAIL', name: expect.stringContaining('dataset version 3 and 1 more trade') as string })
     expect(report.lines[0]?.detail).toContain('npm run review:01')
     expect(sha(pair('benchmark').databasePath)).toBe(before)
   }, TIMEOUT)
@@ -355,26 +421,29 @@ describe('review 02: seed', () => {
     await stepSeed(context, report)
 
     expect(report.lines[0]?.status).toBe('FAIL')
-    expect(report.lines[0]?.name).toMatch(/not dataset version 2: trade 7 in booking order differs \(price is "1\.25"/)
+    expect(report.lines[0]?.name).toMatch(/not dataset version 3: trade 7 in booking order differs \(price is "1\.25"/)
     expect(sha(pair('benchmark').databasePath)).toBe(before)
     expect(report.lines[1]?.status).toBe('PASS')
   }, TIMEOUT)
 
   it('names a database holding an earlier generator version\'s dataset for what it is, not by its count', async () => {
     await stepSeed(context, silent())
-    const stored = await readSnapshot(pair('benchmark').databasePath)
     // Stands in for version 1: the same count, other trades, a fingerprint the workflow knows.
     const client = new DatabaseSync(pair('benchmark').databasePath)
     client.exec("update trades set symbol = 'OLDV1' where booking_sequence = 1")
+    const stored = client.prepare('select id, symbol, side, quantity, price, executed_at, created_at, updated_at, status, original_trade_id from trades order by booking_sequence').all()
+      .map((row) => ({
+        id: String(row['id']), symbol: String(row['symbol']), side: String(row['side']), quantity: String(row['quantity']), price: String(row['price']),
+        executedAt: row['executed_at'] === null ? '' : String(row['executed_at']), createdAt: String(row['created_at']), updatedAt: String(row['updated_at']),
+        status: String(row['status']), originalTradeId: row['original_trade_id'] === null ? null : String(row['original_trade_id']),
+      }))
     client.close()
-    const changed = await readSnapshot(pair('benchmark').databasePath)
-    expect(changed.trades).toHaveLength(stored.trades.length)
-    const known = [{ version: 1, seed: pair('benchmark').seed, count: 300, fingerprint: changed.fingerprint }]
+    const known = [{ version: 1, seed: pair('benchmark').seed, count: 300, fingerprint: legacyDatasetFingerprint(stored.slice(0, 300)) }]
 
     const state = await inspectDataset(pair('benchmark'), known)
 
-    expect(state).toMatchObject({ kind: 'unexpected', reason: 'dataset version 1, made by an earlier seed generator; this version makes dataset version 2' })
-    expect(state.kind === 'unexpected' && state.recoverable).toEqual({ trades: 300, fingerprint: changed.fingerprint })
+    expect(state).toMatchObject({ kind: 'unexpected', reason: 'dataset version 1, made by an earlier seed generator; this version makes dataset version 3' })
+    expect(state.kind === 'unexpected' && state.recoverable).toEqual({ trades: stored.length, fingerprint: datasetFingerprint(stored) })
   }, TIMEOUT)
 
   it('never opens, migrates or changes the development database', async () => {
@@ -414,7 +483,7 @@ describe('review 01: preserving and replacing a database that holds other trades
 
     const line = report.lines.find((l) => l.name.startsWith('Benchmark database held'))
     expect(line?.status).toBe('WARN')
-    expect(line?.name).toBe('Benchmark database held dataset version 2 and 1 more trade; the benchmark database is only ever read: preserved in a verified backup, then replaced by a new, empty database for step 02')
+    expect(line?.name).toBe('Benchmark database held dataset version 3 and 1 more trade; the benchmark database is only ever read: preserved in a verified backup, then replaced by a new, empty database for step 02')
     expect(report.failed).toBe(false)
     const folders = readdirSync(context.backupsDir)
     expect(folders).toHaveLength(1)
@@ -423,14 +492,14 @@ describe('review 01: preserving and replacing a database that holds other trades
     // Every file exactly as it was, and a record of it.
     for (const [name, hash] of Object.entries(files)) expect(sha(join(folder, name))).toBe(hash)
     const record = JSON.parse(readFileSync(join(folder, 'backup.json'), 'utf8')) as { trades: number; tradesFingerprint: string; files: { name: string; sha256: string }[]; database: string; restore: string }
-    expect(record).toMatchObject({ trades: 301, tradesFingerprint: bookingOrderFingerprint, database: pair('benchmark').databasePath })
+    expect(record).toMatchObject({ trades: 315, tradesFingerprint: bookingOrderFingerprint, database: pair('benchmark').databasePath })
     expect(snapshot.trades).toHaveLength(301)
     expect(Object.fromEntries(record.files.map((file) => [file.name, file.sha256]))).toEqual(files)
     expect(record.restore).toContain('npm run review:07')
     expect(readdirSync(folder).includes('.verify')).toBe(false)
     // The reviewer's database is new; the scratch one, valid, is kept.
     expect(await inspectDataset(pair('benchmark'))).toEqual({ kind: 'empty' })
-    expect(lines(report)).toContain('PASS Scratch database exists, kept as it is: its dataset (version 2) of 20 trades')
+    expect(lines(report)).toContain('PASS Scratch database exists, kept as it is: its dataset (version 3) of 20 trades')
 
     const seeded = silent()
     await stepSeed(context, seeded)
@@ -465,7 +534,7 @@ describe('review 01: preserving and replacing a database that holds other trades
     await stepSetup(context, report, { env: NPM, nodeVersion: NODE, findBrowser: chromeAt })
     await stepSeed(context, silent())
 
-    expect(report.lines.find((l) => l.name.startsWith('Scratch database held'))?.name).toMatch(/^Scratch database held not dataset version 2: trade 3 in booking order differs \(quantity is "7\.5", expected "/)
+    expect(report.lines.find((l) => l.name.startsWith('Scratch database held'))?.name).toMatch(/^Scratch database held not dataset version 3: trade 3 in booking order differs \(quantity is "7\.5", expected "/)
     expect(await inspectDataset(pair('scratch'))).toEqual({ kind: 'seeded', trades: 20, bookings: 0 })
     const after = context.pairs.map((target) => sha(target.databasePath))
     const again = silent()
@@ -947,4 +1016,20 @@ describe('review 07: the development database', () => {
     await expect(outcome).rejects.toThrow(/is the development database/)
     expect(readFileSync(context.protection.developmentDatabase, 'utf8')).toBe('development database bytes')
   })
+})
+
+describe('reviewer identity: trade count', () => {
+  it('counts logical trades, leaving cancellation rows out, so it matches GET /trades/page totalCount', async () => {
+    mkdirSync(join(dir, 'work'), { recursive: true })
+    const path = join(dir, 'work', 'identity.db')
+    await seedDatabase({ path, count: 20, protection: context.protection })
+
+    const client = new DatabaseSync(path, { readOnly: true })
+    const physical = Number(client.prepare('select count(*) as n from trades').get()?.['n'] ?? -1)
+    client.close()
+
+    expect(storedTradeCount(path)).toBe(20)
+    expect(storedTradeCounts(path)).toEqual({ logical: 20, physical })
+    expect(physical).toBeGreaterThan(20)
+  }, TIMEOUT)
 })

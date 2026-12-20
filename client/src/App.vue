@@ -2,7 +2,6 @@
 import { computed, onMounted, ref } from 'vue'
 
 import CancelTradeDialog from './components/CancelTradeDialog.vue'
-import ExecuteTradeDialog from './components/ExecuteTradeDialog.vue'
 import PositionDetails from './components/PositionDetails.vue'
 import PositionsPanel from './components/PositionsPanel.vue'
 import TradeBlotter from './components/TradeBlotter.vue'
@@ -11,15 +10,13 @@ import TradeForm from './components/TradeForm.vue'
 import { tabAfterKey, TABS, type TabId } from './lib/tabs.ts'
 import { useBlotterStore } from './stores/blotter.ts'
 import { useCancellationStore } from './stores/cancellation.ts'
-import { useExecutionStore } from './stores/execution.ts'
 import { useTradeDialogStore } from './stores/trade-dialog.ts'
 
 const store = useBlotterStore()
-/** While a dialog is open (cancellation, execution, or Trade History's trade dialog), the page behind it is inert: not focusable, not clickable, not read out. */
+/** While a dialog is open (Cancel a Pending trade, or Trade Details), the page behind it is inert: not focusable, not clickable, not read out. */
 const cancellation = useCancellationStore()
-const execution = useExecutionStore()
 const tradeDialog = useTradeDialogStore()
-const modal = computed(() => cancellation.open || execution.open || tradeDialog.open)
+const modal = computed(() => cancellation.open || tradeDialog.open)
 
 /**
  * Three tabs. Every panel stays in the page while another is shown (v-show), so what was typed in
@@ -72,7 +69,7 @@ onMounted(() => {
     <div v-show="selected === 'trading'" id="panel-trading" class="tab-panel" role="tabpanel" aria-labelledby="tab-trading" tabindex="0">
       <div class="app-entry">
         <TradeForm />
-        <PositionsPanel />
+        <PositionsPanel paged />
       </div>
     </div>
     <div v-show="selected === 'details'" id="panel-details" class="tab-panel" role="tabpanel" aria-labelledby="tab-details" tabindex="0">
@@ -83,6 +80,5 @@ onMounted(() => {
     </div>
   </main>
   <CancelTradeDialog />
-  <ExecuteTradeDialog />
   <TradeDialog />
 </template>

@@ -84,7 +84,7 @@ export function formatDecimalPlaces(text: string, places = 2): string {
   return formatDecimal(`${negative && !zero ? '-' : ''}${shown}`)
 }
 
-/** Decimal places for money on screen: prices, notionals and average costs. Quantities keep every digit. */
+/** Decimal places for numbers on screen: prices, notionals, average costs, quantities and nets. */
 export const MONEY_PLACES = 2
 
 /** Whether showing decimal text to `places` places hides any digit: a non-zero digit after them. */

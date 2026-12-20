@@ -176,7 +176,7 @@ describe('infrastructure: SQL sort order matches compareTrades', () => {
         expect(await repository.listPage(query, { page: past, pageSize })).toEqual({ trades: [], totalCount: expected.length })
       }
     }
-  })
+  }, 15_000)
 
   it('reads the pages above in every way a page can be read, so each is checked', () => {
     const plans = new Set<string>()

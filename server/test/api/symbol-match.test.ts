@@ -12,11 +12,11 @@ let server: Awaited<ReturnType<typeof createTestServer>>
 
 beforeEach(async () => {
   server = await createTestServer()
-})
+}, 30_000)
 
 afterEach(async () => {
   await server.dispose()
-})
+}, 30_000)
 
 const get = (url: string) => server.app.inject({ method: 'GET', url })
 

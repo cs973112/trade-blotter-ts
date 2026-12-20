@@ -141,7 +141,7 @@ describe('API: OpenAPI document', () => {
       expect(byName[name]?.description).toContain('a date alone or a time without an offset is refused')
       expect(byName[name]?.description).toContain('%2B')
     }
-    expect(byName['sortBy']?.schema).toEqual({ enum: ['executedAt', 'symbol', 'quantity', 'price'], default: 'executedAt' })
+    expect(byName['sortBy']?.schema).toEqual({ enum: ['executedAt', 'symbol', 'quantity', 'price', 'side', 'status', 'notional', 'createdAt', 'updatedAt', 'bookingSequence', 'id'], default: 'executedAt' })
     expect(byName['sortDirection']?.schema).toEqual({ enum: ['asc', 'desc'], default: 'desc' })
     expect(byName['sortBy']?.description).toContain('Ties are broken by executedAt, then bookingSequence')
     expect(byName['sortBy']?.description).toContain('A trade without an execution time sorts before every executed trade in ascending order')

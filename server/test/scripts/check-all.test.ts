@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { checkAll, parseArguments, type CheckAllOptions, type CheckAllSummary } from '../../scripts/check-all.ts'
+import { checkAll, parseArguments, scaleMs, scaledPhaseLimits, scaledStepDeadlines, STEP_DEADLINES_MS, type CheckAllOptions, type CheckAllSummary } from '../../scripts/check-all.ts'
 import type { DocCheck } from '../../scripts/docs-check.ts'
 import type { CheckResult } from '../../scripts/failure-detection.ts'
 import type { Report, ReviewContext } from '../../scripts/review-context.ts'
@@ -97,10 +97,22 @@ async function run(overrides: Partial<CheckAllOptions> = {}): Promise<{ summary:
 const row = (summary: CheckAllSummary, id: string) => summary.categories.find((category) => category.id === id)
 
 describe('check:all: arguments', () => {
-  it('accepts --quick and --verbose, in any order, and nothing else', () => {
-    expect(parseArguments([])).toEqual({ mode: 'full', verbose: false })
-    expect(parseArguments(['--verbose', '--quick'])).toEqual({ mode: 'quick', verbose: true })
-    expect(parseArguments(['--fast'])).toEqual({ error: 'Unknown argument --fast. Usage: npm run check:all [-- --quick] [-- --verbose]' })
+  it('accepts --quick, --verbose and --deadline-scale, in any order, and nothing else', () => {
+    expect(parseArguments([])).toEqual({ mode: 'full', verbose: false, deadlineScale: 1 })
+    expect(parseArguments(['--verbose', '--quick'])).toEqual({ mode: 'quick', verbose: true, deadlineScale: 1 })
+    expect(parseArguments(['--deadline-scale', '2', '--quick'])).toEqual({ mode: 'quick', verbose: false, deadlineScale: 2 })
+    expect(parseArguments(['--deadline-scale=1.5'])).toEqual({ mode: 'full', verbose: false, deadlineScale: 1.5 })
+    expect(parseArguments(['--fast'])).toEqual({ error: 'Unknown argument --fast. Usage: npm run check:all [-- --quick] [-- --verbose] [-- --deadline-scale <n>]' })
+    expect(parseArguments(['--deadline-scale', '0'])).toEqual({ error: '--deadline-scale needs a number greater than 0 and at most 100. Usage: npm run check:all [-- --quick] [-- --verbose] [-- --deadline-scale <n>]' })
+    expect(parseArguments(['--deadline-scale', '101'])).toEqual({ error: '--deadline-scale needs a number greater than 0 and at most 100. Usage: npm run check:all [-- --quick] [-- --verbose] [-- --deadline-scale <n>]' })
+  })
+
+  it('multiplies every step deadline and phase limit by --deadline-scale, keeping scale 1 as the defaults', () => {
+    expect(scaleMs(1_000, 1)).toBe(1_000)
+    expect(scaleMs(1_000, 2)).toBe(2_000)
+    expect(scaledStepDeadlines(1)).toEqual(STEP_DEADLINES_MS)
+    expect(scaledStepDeadlines(2)['05']).toBe(STEP_DEADLINES_MS['05'] * 2)
+    expect(scaledPhaseLimits(2).startup).toBe(scaledPhaseLimits(1).startup * 2)
   })
 })
 

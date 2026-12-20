@@ -57,6 +57,6 @@ describe('app', () => {
     expect(tradeSymbols).toEqual(['MSFT', 'AAPL'])
     const positions = wrapper.findAll('section[aria-labelledby="positions-heading"] tbody tr').map((row) => row.text())
     // The actual position: Executed net and average cost. The new trade is Pending, so MSFT has no actual position yet.
-    expect(positions).toEqual(['AAPLLong10100.00', 'MSFTFlat00.00'])
+    expect(positions).toEqual(['AAPLLong10.00100.00', 'MSFTFlat0.000.00'])
   })
 })

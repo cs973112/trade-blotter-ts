@@ -76,8 +76,9 @@ export interface AppState {
 /**
  * - running: the process is alive and holds the token.
  * - stopped: no process has the id.
- * - reused: a process has the id but is not ours (no token); it is never stopped.
- * - unverified: a process has the id, but its command line could not be read.
+ * - reused: a process has the id but is not ours (no token, or another program when the
+ *   command line cannot be read); it is never stopped.
+ * - unverified: a Node.js process has the id, but its command line could not be read.
  */
 export type ProcessStatus = 'running' | 'stopped' | 'reused' | 'unverified'
 
@@ -248,15 +249,37 @@ export function describeProcesses(pids: readonly number[]): Map<number, ProcessD
   return descriptions
 }
 
+const executableName = (name: string): string => name.toLowerCase().replace(/\.exe$/, '')
+
+/**
+ * The status of one recorded process from what the operating system listed for its id.
+ * The same rule as confirmed termination: a command line with the token is ours; a command
+ * line without it, or another program when the command line cannot be read, is a reused id;
+ * a Node.js process whose command line cannot be read stays unverified.
+ */
+export function statusOfListedProcess(
+  token: string,
+  description: ProcessDescription | undefined,
+  alive: boolean,
+  nodeName: string = basename(process.execPath),
+): ProcessStatus {
+  if (!alive) return 'stopped'
+  if (description === undefined) return 'unverified'
+  if (description.commandLine !== undefined) return description.commandLine.includes(token) ? 'running' : 'reused'
+  return executableName(description.name) !== executableName(nodeName) ? 'reused' : 'unverified'
+}
+
 /** The status of each recorded process, in order. */
 export function processStatuses(records: readonly Pick<AppRecord, 'pid' | 'token'>[]): ProcessStatus[] {
   const alive = records.map((record) => isAlive(record.pid))
-  const lines = alive.includes(true) ? commandLinesOf(records.filter((_, index) => alive[index]).map((record) => record.pid)) : new Map<number, string>()
+  const descriptions = alive.includes(true)
+    ? describeProcesses(records.filter((_, index) => alive[index]).map((record) => record.pid))
+    : new Map<number, ProcessDescription>()
   return records.map((record, index): ProcessStatus => {
     if (alive[index] !== true) return 'stopped'
-    const commandLine = lines.get(record.pid)
-    if (commandLine === undefined) return isAlive(record.pid) ? 'unverified' : 'stopped'
-    return commandLine.includes(record.token) ? 'running' : 'reused'
+    const listed = descriptions.get(record.pid)
+    if (listed === undefined) return isAlive(record.pid) ? 'unverified' : 'stopped'
+    return statusOfListedProcess(record.token, listed, true)
   })
 }
 

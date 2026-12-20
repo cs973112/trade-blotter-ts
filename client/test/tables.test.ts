@@ -42,19 +42,19 @@ describe('trade blotter', () => {
     executedAt: '2026-01-02T14:30:00.123Z', createdAt: '2026-01-02T14:30:01.000Z',
   })
 
-  it('shows every column, in the order the API sends: exact quantities, money to 2 places with the exact value kept, local times', async () => {
+  it('shows every column, in the order the API sends: quantities and money to 2 places with the exact value kept, local times', async () => {
     fakeApi({ 'GET /trades/page': pagedTrades([newest, older]) })
     const table = await show(TradeBlotter, 'loadTrades')
 
-    // Four headers sort: each shows its state with an arrow, and says what choosing it does.
+    // Every data header sorts: each shows its state with an arrow, and says what choosing it does.
     expect(table.findAll('thead th').map((cell) => cell.text())).toEqual([
-      'Actions', 'Symbol↕, sort ascending', 'Side', 'Status', 'Quantity↕, sort ascending', 'Price↕, sort ascending', 'Notional',
-      'Executed at↓, sort oldest first', 'Created at', 'Updated at',
+      'Actions', 'Symbol↕, sort ascending', 'Side↕, sort ascending', 'Status↕, sort ascending', 'Quantity↕, sort ascending', 'Price↕, sort ascending', 'Notional↕, sort ascending',
+      'Executed at↓, sort oldest first', 'Created at↕, sort newest first', 'Updated at↕, sort newest first',
     ])
     expect(rows(table)).toEqual([
-      ['', 'MSFT', 'Sell', 'Executed', '123,456,789,012,345.1234567891', '0.00, exactly 0.0000000001', '12,345.68, exactly 12,345.67890123451234567891',
+      ['', 'MSFT', 'Sell', 'Executed', '123,456,789,012,345.12, exactly 123,456,789,012,345.1234567891', '0.00, exactly 0.0000000001', '12,345.68, exactly 12,345.67890123451234567891',
         '2026-07-01 09:30:15.250 UTC−04:00', '2026-07-02 04:00:00.000 UTC−04:00', '2026-07-02 04:00:00.000 UTC−04:00'],
-      ['', 'AAPL', 'Buy', 'Executed', '1,000', '187.50', '187,500.00',
+      ['', 'AAPL', 'Buy', 'Executed', '1,000.00', '187.50', '187,500.00',
         '2026-01-02 09:30:00.123 UTC−05:00', '2026-01-02 09:30:01.000 UTC−05:00', '2026-01-02 09:30:01.000 UTC−05:00'],
     ])
   })
@@ -143,7 +143,7 @@ describe('trade blotter', () => {
 })
 
 describe('positions', () => {
-  it('shows long and short positions apart, with the exact net quantity and the average cost to 2 places', async () => {
+  it('shows long and short positions apart, with the net quantity and the average cost to 2 places', async () => {
     fakeApi({
       'GET /positions': json('[{"symbol":"AAPL","netQuantity":-1500.25,"averageCost":187.5,"executedNetQuantity":-1500.25,"pendingNetQuantity":0,"projectedNetQuantity":-1500.25},' +
         '{"symbol":"MSFT","netQuantity":3,"averageCost":1.6666666666666666666666666666666666666666666666667,"executedNetQuantity":3,"pendingNetQuantity":0,"projectedNetQuantity":3}]'),
@@ -151,15 +151,15 @@ describe('positions', () => {
     const panel = await show(PositionsPanel, 'loadPositions')
 
     // The actual position: Executed net and average cost (Pending and Projected net are hidden by default).
-    expect(panel.findAll('thead th').map((cell) => cell.text())).toEqual(['Symbol', 'Direction', 'Executed net', 'Average cost'])
+    expect(panel.findAll('thead th').map((cell) => cell.find('.sort-button').text().split(/[↑↓↕]/)[0])).toEqual(['Symbol', 'Direction', 'Executed net', 'Average cost'])
     expect(rows(panel)).toEqual([
       ['AAPL', 'Short', '-1,500.25', '187.50'],
-      ['MSFT', 'Long', '3', '1.67, exactly 1.6666666666666666666666666666666666666666666666667'],
+      ['MSFT', 'Long', '3.00', '1.67, exactly 1.6666666666666666666666666666666666666666666666667'],
     ])
     expect(panel.findAll('tbody tr').map((row) => row.classes())).toEqual([['position-short'], ['position-long']])
     // A column narrowed below its contents shows the start of a quantity; the whole figure is its title.
     // A rounded average cost has the exact value as its title; one that lost no digits has none.
-    expect(panel.findAll('td.net-quantity').map((cell) => cell.attributes('title'))).toEqual(['-1,500.25', '3'])
+    expect(panel.findAll('td.net-quantity .decimal').map((cell) => cell.attributes('title'))).toEqual(['-1,500.25', '3'])
     expect(panel.findAll('td.average-cost .money').map((cell) => cell.attributes('title')))
       .toEqual([undefined, 'Exactly 1.6666666666666666666666666666666666666666666666667'])
     expect(panel.findAll('.direction-badge').map((badge) => badge.classes())).toEqual([

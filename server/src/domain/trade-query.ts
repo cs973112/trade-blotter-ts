@@ -4,7 +4,9 @@ import { toTradeSide, type Trade, type TradeSide } from './trade.ts'
 import { TRADE_STATUSES, type TradeStatus } from './trade-status.ts'
 
 /** Fields the trade history can be sorted by. */
-export const TRADE_SORT_FIELDS = ['executedAt', 'symbol', 'quantity', 'price'] as const
+export const TRADE_SORT_FIELDS = [
+  'executedAt', 'symbol', 'quantity', 'price', 'side', 'status', 'notional', 'createdAt', 'updatedAt', 'bookingSequence', 'id',
+] as const
 
 export type TradeSortField = (typeof TRADE_SORT_FIELDS)[number]
 
@@ -298,7 +300,10 @@ export function pageWindow(page: PageRequest, totalCount: number): { readonly of
 }
 
 /** A trade as the list orders it: a Pending trade, or a cancelled one, has no execution time. */
-type SortableTrade = Pick<Trade, 'symbol' | 'quantity' | 'price' | 'bookingSequence'> & { readonly executedAt: UtcTimestamp | null }
+type SortableTrade = Pick<Trade, 'id' | 'symbol' | 'side' | 'quantity' | 'price' | 'bookingSequence' | 'createdAt' | 'updatedAt'> & {
+  readonly executedAt: UtcTimestamp | null
+  readonly status?: string
+}
 
 /**
  * List order (execution time, then booking sequence), with a trade that has no execution time
@@ -326,6 +331,23 @@ function compareField(field: TradeSortField, a: SortableTrade, b: SortableTrade)
       return a.quantity.comparedTo(b.quantity)
     case 'price':
       return a.price.comparedTo(b.price)
+    case 'side':
+      return a.side < b.side ? -1 : a.side > b.side ? 1 : 0
+    case 'status': {
+      const left = a.status ?? 'Executed'
+      const right = b.status ?? 'Executed'
+      return left < right ? -1 : left > right ? 1 : 0
+    }
+    case 'notional':
+      return a.quantity.times(a.price).comparedTo(b.quantity.times(b.price))
+    case 'createdAt':
+      return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0
+    case 'updatedAt':
+      return a.updatedAt < b.updatedAt ? -1 : a.updatedAt > b.updatedAt ? 1 : 0
+    case 'bookingSequence':
+      return a.bookingSequence - b.bookingSequence
+    case 'id':
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   }
 }
 

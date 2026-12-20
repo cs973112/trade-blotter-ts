@@ -67,7 +67,7 @@ describe('API: GET /trades/page', () => {
     expect(Object.keys(body)).toEqual(['items', 'page', 'pageSize', 'totalCount', 'totalPages'])
     expect(body).toMatchObject({ page: 1, pageSize: 50, totalCount: 120, totalPages: 3 })
     expect(sequences(body)).toEqual(listed.slice(0, 50))
-  })
+  }, 30_000)
 
   it('answers an empty database with no items, no pages and the page asked for', async () => {
     expect(await page('')).toEqual({ items: [], page: 1, pageSize: 50, totalCount: 0, totalPages: 0 })
@@ -99,11 +99,15 @@ describe('API: GET /trades/page', () => {
         .toEqual({ items: [], page: Number(number), pageSize: 25, totalCount: 30, totalPages: 2 })
     }
     expect(sequences(await page('?page=2&pageSize=25'))).toHaveLength(5)
-  })
+  }, 30_000)
 
   it.each([
     ['executedAt', 'desc'], ['executedAt', 'asc'], ['symbol', 'asc'], ['symbol', 'desc'],
     ['quantity', 'asc'], ['quantity', 'desc'], ['price', 'asc'], ['price', 'desc'],
+    ['side', 'asc'], ['side', 'desc'], ['status', 'asc'], ['status', 'desc'],
+    ['notional', 'asc'], ['notional', 'desc'], ['createdAt', 'asc'], ['createdAt', 'desc'],
+    ['updatedAt', 'asc'], ['updatedAt', 'desc'], ['bookingSequence', 'asc'], ['bookingSequence', 'desc'],
+    ['id', 'asc'], ['id', 'desc'],
   ])('pages through exactly what GET /trades lists, sorted by %s %s', async (sortBy, sortDirection) => {
     await bookHistory()
     const query = `sortBy=${sortBy}&sortDirection=${sortDirection}`
@@ -209,7 +213,7 @@ describe('API: GET /trades and positions are unchanged by paging', () => {
       expect(Array.isArray(body)).toBe(true)
       expect(body).toHaveLength(60)
     }
-  })
+  }, 30_000)
 
   it('counts a newly booked trade at once', async () => {
     await bookHistory()

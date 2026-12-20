@@ -9,7 +9,8 @@ import { createDrizzleLifecycleRepository } from '../src/infrastructure/drizzle-
 import { trades } from '../src/infrastructure/database/schema.ts'
 import { toRow } from '../src/infrastructure/drizzle-trade-repository.ts'
 import { BENCHMARK_COUNT, BENCHMARK_SEED } from './review-context.ts'
-import { generateTrades } from './seed-data.ts'
+import { executedSeedTrades, generateLogicalTrades } from './seed-data.ts'
+import { insertLogicalSeed } from './trade-data-impl.ts'
 
 /**
  * The UI checks' own dataset: fixed trades, identical on every run and machine, with more open
@@ -164,12 +165,18 @@ export function writeUiDetailDatabase(path: string): void {
  * checks' own, so the reviewer's database is never opened.
  */
 export function writeBenchmarkDatabase(path: string): void {
-  writeTrades(path, generateTrades(BENCHMARK_COUNT, BENCHMARK_SEED))
+  const db = openDatabase(path)
+  try {
+    applyMigrations(db)
+    db.transaction((tx) => { insertLogicalSeed(tx, generateLogicalTrades(BENCHMARK_COUNT, BENCHMARK_SEED)) }, { behavior: 'immediate' })
+  } finally {
+    closeDatabase(db)
+  }
 }
 
-/** The benchmark's open positions, as the domain calculates them from its trades. */
+/** The benchmark's open positions, as the domain calculates them from its Executed trades. */
 export function uiBenchmarkPositionCount(): number {
-  return positionsOf(generateTrades(BENCHMARK_COUNT, BENCHMARK_SEED)).length
+  return calculatePositions(executedSeedTrades(BENCHMARK_COUNT, BENCHMARK_SEED)).length
 }
 
 // ---------------------------------------------------------------------------------------------

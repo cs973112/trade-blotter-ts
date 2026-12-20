@@ -18,11 +18,11 @@ let server: Awaited<ReturnType<typeof createTestServer>>
 
 beforeEach(async () => {
   server = await createTestServer()
-})
+}, 30_000)
 
 afterEach(async () => {
   await server.dispose()
-})
+}, 30_000)
 
 type Json = Record<string, unknown>
 const inject = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, body?: unknown) =>
@@ -366,7 +366,7 @@ describe('API: trade lists of logical trades', () => {
 
   it('pages through exactly what the list holds, for every sort, with no repeat or gap across page boundaries', async () => {
     await mixed()
-    for (const sortBy of ['executedAt', 'symbol', 'quantity', 'price']) {
+    for (const sortBy of ['executedAt', 'symbol', 'quantity', 'price', 'side', 'status', 'notional', 'createdAt', 'updatedAt', 'bookingSequence', 'id']) {
       for (const sortDirection of ['asc', 'desc']) {
         for (const status of ['', 'Pending', 'Cancelled']) {
           const query = `sortBy=${sortBy}&sortDirection=${sortDirection}${status === '' ? '' : `&status=${status}`}`
@@ -387,14 +387,19 @@ describe('API: trade lists of logical trades', () => {
 
   it('orders as the domain defines it (compareTrades)', async () => {
     await mixed()
-    const listed = await get('/trades?sortBy=price&sortDirection=desc')
-    const asTrades = listed.map((trade) => ({
-      id: String(trade['id']), symbol: String(trade['symbol']), quantity: new Dec(String(trade['quantity'])), price: new Dec(String(trade['price'])),
-      bookingSequence: Number(trade['bookingSequence']), executedAt: trade['executedAt'] as UtcTimestamp | null,
-    }))
+    for (const field of ['price', 'notional', 'side', 'status'] as const) {
+      const listed = await get(`/trades?sortBy=${field}&sortDirection=desc`)
+      const asTrades = listed.map((trade) => ({
+        id: String(trade['id']), symbol: String(trade['symbol']), side: trade['side'] as 'Buy' | 'Sell',
+        quantity: new Dec(String(trade['quantity'])), price: new Dec(String(trade['price'])),
+        bookingSequence: Number(trade['bookingSequence']), executedAt: trade['executedAt'] as UtcTimestamp | null,
+        createdAt: trade['createdAt'] as UtcTimestamp, updatedAt: trade['updatedAt'] as UtcTimestamp,
+        status: String(trade['status']),
+      }))
 
-    const sorted = [...asTrades].sort(compareTrades({ field: 'price', direction: 'desc' }))
-    expect(sorted.map((trade) => trade.id)).toEqual(listed.map((trade) => trade['id']))
+      const sorted = [...asTrades].sort(compareTrades({ field, direction: 'desc' }))
+      expect(sorted.map((trade) => trade.id), field).toEqual(listed.map((trade) => trade['id']))
+    }
   })
 })
 

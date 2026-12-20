@@ -1,9 +1,9 @@
-import { detectPlatformFeatures, platformProblems, unsupportedPlatformMessage } from './platform.ts'
+import { runtimeProblems, unsupportedPlatformMessage } from './platform.ts'
 
 // `npm run db:migrate`: applies pending migrations to the configured database without starting
 // the server. Uses the same code the server will run at startup. Like main.ts, the runtime check
 // runs before anything that imports node:sqlite is loaded.
-const problems = platformProblems(detectPlatformFeatures())
+const problems = runtimeProblems()
 
 if (problems.length > 0) {
   console.error(unsupportedPlatformMessage(problems))

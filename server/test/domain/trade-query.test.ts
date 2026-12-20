@@ -147,9 +147,9 @@ describe('domain: trade query validation', () => {
     expect(validated({ sortDirection: 'asc' }).sort).toEqual({ field: 'executedAt', direction: 'asc' })
   })
 
-  it.each([['Price'], ['PRICE'], ['notional'], ['side'], ['bookingSequence'], ['createdAt'], [' price']])(
+  it.each([['Price'], ['PRICE'], ['Notional'], ['updated'], [' price']])(
     'refuses sortBy %j', (sortBy) => {
-      expect(errorsOf({ sortBy })).toEqual({ sortBy: ['sortBy must be one of executedAt, symbol, quantity, price.'] })
+      expect(errorsOf({ sortBy })).toEqual({ sortBy: [`sortBy must be one of ${TRADE_SORT_FIELDS.join(', ')}.`] })
     })
 
   it.each([['ASC'], ['Desc'], ['ascending'], ['up'], ['1'], ['-1']])('refuses sortDirection %j', (sortDirection) => {
@@ -259,13 +259,26 @@ describe('domain: trade sort order', () => {
   })
 
   it.each(TRADE_SORT_FIELDS)('breaks ties on %s by execution time, then booking sequence, in the sort direction', (field) => {
-    // Every trade has the same symbol, quantity and price; two share an execution time too.
+    // Every trade has the same symbol, quantity, price, side, status and timestamps; two share an
+    // execution time too. Booking sequence and id are unique, so those two fields have no ties.
+    const same = { symbol: 'ABC', side: 'Buy' as const, quantity: '1', price: '1', createdAt: '2026-01-01T09:00:00.000Z', updatedAt: '2026-01-01T09:00:00.000Z' }
     const trades = [
-      booked({ id: 'second', executedAt: '2026-01-02T00:00:00Z' }),
-      booked({ id: 'first', executedAt: '2026-01-01T00:00:00Z' }),
-      booked({ id: 'third-a', executedAt: '2026-01-03T00:00:00Z' }),
-      booked({ id: 'third-b', executedAt: '2026-01-03T00:00:00Z' }),
+      booked({ id: 'second', executedAt: '2026-01-02T00:00:00Z', ...same }),
+      booked({ id: 'first', executedAt: '2026-01-01T00:00:00Z', ...same }),
+      booked({ id: 'third-a', executedAt: '2026-01-03T00:00:00Z', ...same }),
+      booked({ id: 'third-b', executedAt: '2026-01-03T00:00:00Z', ...same }),
     ]
+
+    if (field === 'bookingSequence') {
+      expect(sorted(trades, { field, direction: 'asc' })).toEqual(['second', 'first', 'third-a', 'third-b'])
+      expect(sorted(trades, { field, direction: 'desc' })).toEqual(['third-b', 'third-a', 'first', 'second'])
+      return
+    }
+    if (field === 'id') {
+      expect(sorted(trades, { field, direction: 'asc' })).toEqual(['first', 'second', 'third-a', 'third-b'])
+      expect(sorted(trades, { field, direction: 'desc' })).toEqual(['third-b', 'third-a', 'second', 'first'])
+      return
+    }
 
     expect(sorted(trades, { field, direction: 'asc' })).toEqual(['first', 'second', 'third-a', 'third-b'])
     expect(sorted(trades, { field, direction: 'desc' })).toEqual(['third-b', 'third-a', 'second', 'first'])

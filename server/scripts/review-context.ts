@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 
 import { DEFAULT_DATABASE_PATH } from '../src/config.ts'
 import { canonicalPathOn, defaultRunDir, REPOSITORY_ROOT } from './lifecycle.ts'
-import type { Protection } from './trade-data.ts'
+import type { Protection } from './trade-data-impl.ts'
 
 /**
  * The reviewer workflow's shared parts: where it keeps everything (.run/review/, ignored by Git),

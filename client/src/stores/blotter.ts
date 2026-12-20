@@ -110,10 +110,9 @@ export const useBlotterStore = defineStore('blotter', () => {
     await loadTrades()
   }
 
-  /** No filters, newest execution first, page 1: the list as the page opens. The page size is kept. */
+  /** No filters, page 1. The sort, page size and grid settings are kept. */
   async function clearFilters(): Promise<void> {
     filters.value = {}
-    sort.value = DEFAULT_TRADE_SORT
     page.value = 1
     await loadTrades()
   }
