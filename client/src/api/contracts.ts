@@ -76,7 +76,7 @@ export type TradeField = 'symbol' | 'side' | 'quantity' | 'price' | 'executedAt'
 export type FieldErrors = Partial<Record<TradeField, readonly string[]>>
 
 /** Fields GET /trades can sort by. */
-export type SortField = 'executedAt' | 'symbol' | 'quantity' | 'price'
+export type SortField = 'executedAt' | 'symbol' | 'quantity' | 'price' | 'side' | 'status' | 'notional' | 'createdAt' | 'updatedAt' | 'bookingSequence' | 'id'
 
 export type SortDirection = 'asc' | 'desc'
 

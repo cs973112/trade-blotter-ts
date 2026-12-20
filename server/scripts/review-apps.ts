@@ -3,7 +3,7 @@ import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, st
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { launches, resolveSettings } from './app.ts'
+import { launches, resolveSettings } from './app-impl.ts'
 import {
   canonicalPath, processStatuses, readState, startApps, stopApps, type AppState, type ProcessStatus, type StopReport,
 } from './lifecycle.ts'
@@ -169,20 +169,33 @@ async function getText(url: string): Promise<{ status: number; body: string } | 
   }
 }
 
-/** The number of trades in a database, read through a read-only connection. */
-export function storedTradeCount(path: string): number {
+/** Logical trades (cancellation rows left out) and every physical row, read through a read-only connection. */
+export interface StoredTradeCounts {
+  readonly logical: number
+  readonly physical: number
+}
+
+/** The logical and physical trade counts in a database, read through a read-only connection. */
+export function storedTradeCounts(path: string): StoredTradeCounts {
   const client = new DatabaseSync(path, { readOnly: true })
   try {
-    return Number(client.prepare('select count(*) as n from trades').get()?.['n'] ?? -1)
+    const row = client.prepare(`select count(*) as physical,
+      coalesce(sum(case when original_trade_id is null then 1 else 0 end), 0) as logical from trades`).get()
+    return { physical: Number(row?.['physical'] ?? -1), logical: Number(row?.['logical'] ?? -1) }
   } finally {
     client.close()
   }
 }
 
+/** The number of logical trades in a database, leaving cancellation rows out, read through a read-only connection. */
+export function storedTradeCount(path: string): number {
+  return storedTradeCounts(path).logical
+}
+
 /**
- * The real identity checks: the API answers GET /trades/page with as many trades as the pair's
- * database holds; the frontend is the production build, records that it forwards to this API, and
- * through its proxy answers exactly as the API does.
+ * The real identity checks: the API answers GET /trades/page with as many logical trades as the
+ * pair's database holds; the frontend is the production build, records that it forwards to this
+ * API, and through its proxy answers exactly as the API does.
  */
 export const applicationIdentity: IdentityCheck = async (pair, state) => {
   const api = state.apps.find((app) => app.name === 'api')
@@ -194,13 +207,15 @@ export const applicationIdentity: IdentityCheck = async (pair, state) => {
   if (total === undefined) {
     problems.push(`the API at ${api.url} does not answer GET /trades/page as the Trade Blotter API does (${typeof direct === 'string' ? direct : `status ${String(direct.status)}`})`)
   } else {
-    let stored: number | undefined
+    let stored: StoredTradeCounts | undefined
     try {
-      stored = storedTradeCount(pair.databasePath)
+      stored = storedTradeCounts(pair.databasePath)
     } catch (error) {
       problems.push(`${pair.databasePath} cannot be read (${error instanceof Error ? error.message : String(error)})`)
     }
-    if (stored !== undefined && Number(total) !== stored) problems.push(`the API at ${api.url} reports ${total} trades, but ${pair.databasePath} holds ${String(stored)}: it is not using this database`)
+    if (stored !== undefined && Number(total) !== stored.logical) {
+      problems.push(`the API at ${api.url} reports ${total} trades, but ${pair.databasePath} holds ${String(stored.logical)} logical trades (${String(stored.physical)} physical rows): it is not using this database`)
+    }
   }
   const forwards = web.details?.['forwards API requests to']
   if (forwards === undefined || new URL(forwards).port !== String(pair.apiPort)) {

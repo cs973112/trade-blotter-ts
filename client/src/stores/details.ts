@@ -33,7 +33,7 @@ export const AUDIT_PAGE_SIZE = 25
  * trades shown, so one position's trades are never shown under another's name. Only the newest
  * request may change what is shown: an answer for an earlier choice, page or sort is dropped.
  * Choosing the position already chosen, or the page already shown, sends nothing. A trade's audit
- * history is shown in the trade dialog (stores/trade-dialog.ts), opened from its History button.
+ * history is shown in the trade dialog (stores/trade-dialog.ts), opened from its Trade Details button.
  */
 export const useDetailsStore = defineStore('details', () => {
   /** The position chosen, by symbol; undefined until one is. */
@@ -117,7 +117,20 @@ export const useDetailsStore = defineStore('details', () => {
     await load()
   }
 
+  /**
+   * Forgets the chosen position and its trades. Any answer still on its way is dropped, so a late
+   * request cannot fill the details again after the selection was cleared or changed.
+   */
+  function clear(): void {
+    latest++
+    symbol.value = undefined
+    page.value = 1
+    trades.value = emptyList()
+    shownSymbol.value = undefined
+    shownPage.value = undefined
+  }
+
   return {
-    symbol, trades, sort, page, pageSize, shownSymbol, shownSort, shownPage, showsChosen, select, sortBy, goToPage, setPageSize, reload,
+    symbol, trades, sort, page, pageSize, shownSymbol, shownSort, shownPage, showsChosen, select, sortBy, goToPage, setPageSize, reload, clear,
   }
 })

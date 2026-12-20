@@ -9,6 +9,8 @@ import { browserOffsetAt, type OffsetAt } from './timestamps.ts'
  */
 export interface TradeFilters {
   symbol: string
+  /** Whole symbol when true; otherwise any part of the symbol. */
+  exactSymbol: boolean
   /** Empty: both sides. */
   side: Side | ''
   /** Local calendar dates from <input type="date">, such as "2026-03-08"; empty for no bound. */
@@ -17,17 +19,17 @@ export interface TradeFilters {
 }
 
 /** No filter: every trade. */
-export const DEFAULT_TRADE_FILTERS: Readonly<TradeFilters> = Object.freeze({ symbol: '', side: '', fromDate: '', toDate: '' })
+export const DEFAULT_TRADE_FILTERS: Readonly<TradeFilters> = Object.freeze({ symbol: '', exactSymbol: false, side: '', fromDate: '', toDate: '' })
 
 /** The filter members of a query: what narrows the list. The list has no status filter: each trade's status is shown in its row. */
-export type TradeFilterQuery = Pick<TradeQuery, 'symbol' | 'side' | 'executedFrom' | 'executedTo'>
+export type TradeFilterQuery = Pick<TradeQuery, 'symbol' | 'symbolMatch' | 'side' | 'executedFrom' | 'executedTo'>
 
 export interface TradeSort {
   readonly sortBy: SortField
   readonly sortDirection: SortDirection
 }
 
-/** Newest execution first: the list's order until a column is chosen, and again after Clear. */
+/** Newest execution first: the list's order until a column is chosen. Clear All Filters keeps the sort. */
 export const DEFAULT_TRADE_SORT: TradeSort = Object.freeze({ sortBy: 'executedAt', sortDirection: 'desc' })
 
 export const SORT_FIELDS: readonly { readonly value: SortField; readonly label: string }[] = [
@@ -35,11 +37,18 @@ export const SORT_FIELDS: readonly { readonly value: SortField; readonly label: 
   { value: 'symbol', label: 'Symbol' },
   { value: 'quantity', label: 'Quantity' },
   { value: 'price', label: 'Price' },
+  { value: 'side', label: 'Side' },
+  { value: 'status', label: 'Status' },
+  { value: 'notional', label: 'Notional' },
+  { value: 'createdAt', label: 'Created at' },
+  { value: 'updatedAt', label: 'Updated at' },
+  { value: 'bookingSequence', label: 'Booking sequence' },
+  { value: 'id', label: 'Trade ID' },
 ]
 
 /** The directions for a sort field, named for that field: newest or oldest first for dates. */
 export function sortDirections(field: SortField): readonly { readonly value: SortDirection; readonly label: string }[] {
-  return field === 'executedAt'
+  return field === 'executedAt' || field === 'createdAt' || field === 'updatedAt'
     ? [{ value: 'desc', label: 'Newest first' }, { value: 'asc', label: 'Oldest first' }]
     : [{ value: 'asc', label: 'Ascending' }, { value: 'desc', label: 'Descending' }]
 }
@@ -101,6 +110,7 @@ export function toTradeQuery(filters: TradeFilters, offsetAt: OffsetAt = browser
     ok: true,
     query: {
       ...(symbol === '' ? {} : { symbol }),
+      ...(symbol === '' || !filters.exactSymbol ? {} : { symbolMatch: 'exact' as const }),
       ...(filters.side === '' ? {} : { side: filters.side }),
       ...(executedFrom === undefined ? {} : { executedFrom }),
       ...(executedTo === undefined ? {} : { executedTo }),
@@ -110,8 +120,8 @@ export function toTradeQuery(filters: TradeFilters, offsetAt: OffsetAt = browser
 
 /** Whether a query leaves out any trades, as opposed to only reordering them. */
 export function narrowsList(query: TradeQuery): boolean {
-  return query.symbol !== undefined || query.side !== undefined || query.status !== undefined || query.executedFrom !== undefined ||
-    query.executedTo !== undefined
+  return query.symbol !== undefined || query.symbolMatch !== undefined || query.side !== undefined || query.status !== undefined ||
+    query.executedFrom !== undefined || query.executedTo !== undefined
 }
 
 /**
@@ -122,7 +132,9 @@ export function narrowsList(query: TradeQuery): boolean {
  */
 export function tradeMatchesFilters(trade: Trade, query: TradeQuery): boolean {
   const search = query.symbol?.trim().normalize('NFC').toUpperCase()
-  return (search === undefined || search === '' || trade.symbol.includes(search)) &&
+  const symbolHit = search === undefined || search === '' ||
+    (query.symbolMatch === 'exact' ? trade.symbol === search : trade.symbol.includes(search))
+  return symbolHit &&
     (query.side === undefined || trade.side === query.side) &&
     (query.status === undefined || trade.status === query.status) &&
     // A trade without an execution time (Pending) never matches a date range, as on the server.

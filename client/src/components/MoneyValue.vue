@@ -6,7 +6,7 @@ import { formatMoney } from '../lib/decimal-text.ts'
 /**
  * A price, notional or average cost: shown to two decimal places (half to even), never through a
  * JavaScript number. When that hides digits, the exact value is in the tooltip and is read out to
- * screen readers after the rounded one; with `showExact` (the grid's Exact values button) it is
+ * screen readers after the rounded one; with `showExact` (the grid's Exact values checkbox) it is
  * also shown beside it, for anyone using the keyboard. The value itself is never changed.
  */
 const props = withDefaults(defineProps<{ value: string; showExact?: boolean }>(), { showExact: false })

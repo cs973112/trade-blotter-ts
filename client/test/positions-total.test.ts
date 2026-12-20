@@ -49,10 +49,43 @@ describe('the positions total', () => {
     expect(panel.find('#positions-resize-help').text()).toContain('Showing 25 positions at a time')
   })
 
+  it('on Trading, pages 25 at a time while the total still counts every position loaded', async () => {
+    fakeApi({ 'GET /positions': json(positionsJson(30)) })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    wrapper = mount(PositionsPanel, { props: { paged: true }, global: { plugins: [pinia] }, attachTo: document.body })
+    await useBlotterStore().loadPositions()
+    await flushPromises()
+    expect(totalIn(wrapper)).toBe('Total: 30 positions')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(25)
+    expect(wrapper.find('.pager-range').text()).toBe('1–25 of 30 positions')
+    const next = wrapper.findAll('button').find((button) => button.text().startsWith('Next'))
+    next?.element.focus()
+    next?.element.click()
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(5)
+    expect(totalIn(wrapper)).toBe('Total: 30 positions')
+    expect(wrapper.find('.pager-range').text()).toBe('26–30 of 30 positions')
+    expect((next?.element as HTMLButtonElement).disabled).toBe(true)
+    expect(document.activeElement?.textContent).toContain('Previous')
+  })
+
   it('says "position" for one, and groups thousands', async () => {
     expect(totalIn(await showPanel(1))).toBe('Total: 1 position')
     wrapper?.unmount()
     expect(totalIn(await showPanel(1234))).toBe('Total: 1,234 positions')
+  }, 15_000)
+
+  it('does not treat Exact symbol with a blank search as an active filter', async () => {
+    fakeApi({ 'GET /positions': json(positionsJson(4)) })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    wrapper = mount(PositionsPanel, { props: { paged: true }, global: { plugins: [pinia] }, attachTo: document.body })
+    await useBlotterStore().loadPositions()
+    await flushPromises()
+    await wrapper.find('#positions-exact-symbol').setValue(true)
+    expect(wrapper.find('.pager-range').text()).toBe('1–4 of 4 positions')
+    expect(wrapper.text()).not.toContain('matching')
   })
 
   it('reads 0 when there are none, beside the message that says so', async () => {

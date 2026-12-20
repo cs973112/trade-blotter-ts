@@ -2,13 +2,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { SUPPORTED_NODE_VERSIONS } from '../src/platform.ts'
+import { nodeVersionVerdict, runtimeFor, SUPPORTED_NODE_VERSIONS } from '../src/platform.ts'
 import { lookUpBrowser, type BrowserLookup } from './browser.ts'
 import { canonicalPath, DatabaseInUseError, portAnswers, type AppState } from './lifecycle.ts'
-import { findManagedApi, formatResult, readSnapshot, runBenchmark, type BenchmarkResult, type ManagedApi } from './perf-api.ts'
-import { findManagedApplication, formatUiResult, runUiBenchmark, type ManagedApplication, type UiBenchmarkResult } from './perf-ui.ts'
+import { findManagedApi, formatResult, readSnapshot, runBenchmark, type BenchmarkResult, type ManagedApi } from './perf-api-impl.ts'
+import { findManagedApplication, formatUiResult, runUiBenchmark, type ManagedApplication, type UiBenchmarkResult } from './perf-ui-impl.ts'
 import {
-  buildStates, checkOwnership, runLogged, startPair, stopPair, storedTradeCount, tail, type OwnershipOptions,
+  buildStates, checkOwnership, runLogged, startPair, stopPair, storedTradeCounts, tail, type OwnershipOptions,
 } from './review-apps.ts'
 import { bookingChecks, readOnlyChecks } from './review-checks.ts'
 import {
@@ -16,8 +16,8 @@ import {
 } from './review-context.ts'
 import { inspectDataset, prepareDatabase, recoveryAdvice, seedPair, type DatasetState } from './review-data.ts'
 import { DATASET_VERSION } from './seed-data.ts'
-import { runUiChecks, type UiCheckRun } from './ui-check.ts'
-import { refuseProtectedDatabase } from './trade-data.ts'
+import { runUiChecks, type UiCheckRun } from './ui-check-impl.ts'
+import { refuseProtectedDatabase } from './trade-data-impl.ts'
 
 /**
  * The seven reviewer steps. Each reports one line per check (PASS, FAIL, WARN, SKIPPED) and
@@ -50,26 +50,10 @@ export interface StepDependencies extends OwnershipOptions {
 /** Where step 05 saves a workspace's vitest results, given StepDependencies.testResultsDir. */
 export const testResultsFile = (dir: string, workspace: 'server' | 'client'): string => join(dir, `${workspace}-tests.json`)
 
-/** The Node.js versions the whole workflow is verified on: the one supported version. */
-export const VERIFIED_NODE_VERSIONS = ['v22.21.0'] as const
+/** The Node.js versions the whole workflow is verified on: the recorded verified releases. */
+export const VERIFIED_NODE_VERSIONS = SUPPORTED_NODE_VERSIONS.map((version) => `v${version}`)
 
-export interface NodeVersionVerdict {
-  readonly status: 'PASS' | 'FAIL'
-  readonly detail?: string
-}
-
-/**
- * The runtime policy review:01 applies: PASS on exactly SUPPORTED_NODE_VERSIONS (22.21.0), the
- * one supported and verified version; FAIL on every other version, newer or older, of any major,
- * and on a version that is not a plain release (such as a nightly).
- */
-export function nodeVersionVerdict(version: string): NodeVersionVerdict {
-  if (!/^\d+\.\d+\.\d+$/.test(SUPPORTED_NODE_VERSIONS)) throw new Error(`SUPPORTED_NODE_VERSIONS is not one exact version: ${SUPPORTED_NODE_VERSIONS}`)
-  const use = `Use Node.js ${SUPPORTED_NODE_VERSIONS} exactly (npm 10.9.4, SQLite 3.50.4; see .nvmrc).`
-  if (version === `v${SUPPORTED_NODE_VERSIONS}` && (VERIFIED_NODE_VERSIONS as readonly string[]).includes(version)) return { status: 'PASS' }
-  if (!/^v\d+\.\d+\.\d+$/.test(version)) return { status: 'FAIL', detail: `Not a Node.js release version. ${use}` }
-  return { status: 'FAIL', detail: `Only Node.js ${SUPPORTED_NODE_VERSIONS} is supported. ${use}` }
-}
+export { nodeVersionVerdict, type NodeVersionVerdict } from '../src/platform.ts'
 
 const grouped = (value: number): string => value.toLocaleString('en-US')
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error)
@@ -130,8 +114,10 @@ export async function stepSetup(context: ReviewContext, report: Report, deps: St
   const env = deps.env ?? process.env
   const nodeVersion = deps.nodeVersion ?? process.version
   const verdict = nodeVersionVerdict(nodeVersion)
-  if (verdict.status === 'PASS') report.pass(`Node.js ${nodeVersion} (verified)`)
-  else report.fail(`Node.js ${nodeVersion}`, verdict.detail)
+  if (verdict.status === 'PASS') {
+    const verified = runtimeFor(nodeVersion) !== undefined && VERIFIED_NODE_VERSIONS.includes(nodeVersion)
+    report.pass(`Node.js ${nodeVersion} (${verified ? 'verified' : 'supported'})`)
+  } else report.fail(`Node.js ${nodeVersion}`, verdict.detail)
 
   const npm = /npm\/(\S+)/.exec(env['npm_config_user_agent'] ?? '')?.[1]
   if (npm === undefined) report.warn('npm', 'Not run through npm, so its version was not checked. Use npm run review:01.')
@@ -323,20 +309,26 @@ export async function stepCheck(context: ReviewContext, report: Report, deps: St
   const benchmarkBefore = await readSnapshot(benchmark.databasePath)
   const scratchBefore = await readSnapshot(scratch.databasePath)
   const dataset = await inspectDataset(benchmark)
-  if (dataset.kind === 'seeded' && dataset.bookings === 0) report.pass(`Benchmark database holds exactly its dataset (${grouped(dataset.trades)} trades)`)
-  else report.fail('Benchmark database does not hold exactly its dataset', describe(dataset))
+  const benchmarkCounts = storedTradeCounts(benchmark.databasePath)
+  if (dataset.kind === 'seeded' && dataset.bookings === 0) {
+    report.pass(`Benchmark database holds exactly its dataset (${grouped(benchmarkCounts.logical)} logical trades, ${grouped(benchmarkCounts.physical)} physical rows)`)
+  } else report.fail('Benchmark database does not hold exactly its dataset', describe(dataset))
 
   await readOnlyChecks(report, { label: 'Benchmark', apiUrl: urls.get('benchmark')?.api ?? '', webUrl: urls.get('benchmark')?.web ?? '', databasePath: benchmark.databasePath }, benchmarkBefore)
 
   // The scratch pair: its own data, through its own frontend, independent of the benchmark pair.
   const scratchUrls = urls.get('scratch') ?? { api: '', web: '' }
-  const scratchTotal = storedTradeCount(scratch.databasePath)
+  const scratchCounts = storedTradeCounts(scratch.databasePath)
+  const scratchHeld = `${grouped(scratchCounts.logical)} logical trades (${grouped(scratchCounts.physical)} physical rows)`
   for (const [name, base] of [['API', scratchUrls.api], ['frontend', scratchUrls.web]] as const) {
     try {
       const response = await fetch(`${base}/trades/page?pageSize=1`, { signal: AbortSignal.timeout(30_000) })
       const total = /"totalCount":(\d+)/.exec(await response.text())?.[1]
-      if (Number(total) === scratchTotal && scratchTotal !== benchmarkBefore.trades.length) report.pass(`Scratch ${name} answers with the scratch database's ${grouped(scratchTotal)} trades, not the benchmark's`)
-      else report.fail(`Scratch ${name} does not answer with the scratch database`, `it reports ${String(total)} trades; the scratch database holds ${String(scratchTotal)}`)
+      if (Number(total) === scratchCounts.logical && scratchCounts.logical !== benchmarkBefore.trades.length) {
+        report.pass(`Scratch ${name} answers with the scratch database's ${scratchHeld}, not the benchmark's`)
+      } else {
+        report.fail(`Scratch ${name} does not answer with the scratch database`, `it reports ${String(total)} trades; the scratch database holds ${scratchHeld}`)
+      }
     } catch (error) {
       report.fail(`Scratch ${name}`, message(error))
     }

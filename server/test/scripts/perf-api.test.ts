@@ -61,14 +61,14 @@ describe('perf:api: scenarios', () => {
   it('cover every search, filter and sort of GET /trades, and positions, with the offsets encoded', () => {
     const paths = SCENARIOS.filter((scenario) => scenario.kind !== 'page').map((scenario) => scenarioPath(scenario))
 
-    expect(paths).toHaveLength(15)
-    expect(new Set(paths).size).toBe(15)
+    expect(paths).toHaveLength(29)
+    expect(new Set(paths).size).toBe(29)
     expect(paths[0]).toBe('/trades')
     expect(paths).toContain('/trades?symbol=ms')
     expect(paths).toContain('/trades?side=Buy')
     expect(paths).toContain('/trades?side=Sell')
     expect(paths).toContain('/trades?executedFrom=2026-01-01T00%3A00%3A00.000-05%3A00&executedTo=2026-06-30T23%3A59%3A59.999-04%3A00')
-    for (const field of ['executedAt', 'symbol', 'quantity', 'price']) {
+    for (const field of ['executedAt', 'symbol', 'quantity', 'price', 'side', 'status', 'notional', 'createdAt', 'updatedAt', 'bookingSequence', 'id']) {
       for (const direction of ['asc', 'desc']) expect(paths).toContain(`/trades?sortBy=${field}&sortDirection=${direction}`)
     }
     expect(paths.at(-1)).toBe('/positions')
@@ -78,9 +78,9 @@ describe('perf:api: scenarios', () => {
     const pages = SCENARIOS.filter((scenario) => scenario.kind === 'page')
     const paths = pages.map((scenario) => scenarioPath(scenario, 25_000))
 
-    expect(pages).toHaveLength(47)
-    expect(new Set(pages.map((scenario) => scenario.name)).size).toBe(47)
-    for (const field of ['executedAt', 'symbol', 'quantity', 'price']) {
+    expect(pages).toHaveLength(89)
+    expect(new Set(pages.map((scenario) => scenario.name)).size).toBe(89)
+    for (const field of ['executedAt', 'symbol', 'quantity', 'price', 'side', 'status', 'notional', 'createdAt', 'updatedAt', 'bookingSequence', 'id']) {
       for (const direction of ['asc', 'desc']) {
         const query = field === 'executedAt' && direction === 'desc' ? '' : `sortBy=${field}&sortDirection=${direction}&`
         for (const page of [1, 250, 500]) expect(paths).toContain(`/trades/page?${query}page=${String(page)}&pageSize=50`)

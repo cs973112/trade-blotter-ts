@@ -102,7 +102,7 @@ describe('scripts: what app:start launches', () => {
   })
 
   it('starts the built frontend with vite preview on its port, forwarding to the API it started', () => {
-    expect(json('client/package.json').scripts['preview']).toBe('vite preview')
+    expect(json('client/package.json').scripts['preview']).toBe('node --disable-warning=ExperimentalWarning ../server/scripts/require-runtime.ts && vite preview')
     expect(readFileSync(join(REPOSITORY_ROOT, 'client', 'vite.config.ts'), 'utf8')).toContain(`preview: { port: ${String(DEFAULT_WEB_PORT)}, strictPort: true`)
     expect(web?.args.slice(1)).toEqual(['preview', '--port', '4273', '--strictPort', '--host', 'localhost'])
     expect(web?.args[0]).toMatch(/vite[\\/]bin[\\/]vite\.js$/)
@@ -114,7 +114,7 @@ describe('scripts: what app:start launches', () => {
   it('is what the npm scripts run', () => {
     const scripts = json('package.json').scripts
     for (const command of ['start', 'stop', 'status']) {
-      expect(scripts[`app:${command}`]).toBe(`node --disable-warning=ExperimentalWarning server/scripts/app.ts ${command}`)
+      expect(scripts[`app:${command}`]).toBe(`node --disable-warning=ExperimentalWarning --import ./server/scripts/require-runtime.ts server/scripts/app.ts ${command}`)
     }
   })
 })
@@ -133,7 +133,7 @@ describe('scripts: the command line', () => {
   const env = (): NodeJS.ProcessEnv => ({ ...isolatedEnv({ DATABASE_PATH: join(runDir, 'unused.db') }), TRADE_BLOTTER_RUN_DIR: runDir })
 
   it('reports both applications stopped when nothing was started', () => {
-    const result = runNode(['scripts/app.ts', 'status', '--api-port', '1', '--web-port', '2'], env(), 30_000)
+    const result = runNode(['--import', './scripts/require-runtime.ts', 'scripts/app.ts', 'status', '--api-port', '1', '--web-port', '2'], env(), 30_000)
 
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('API       stopped\nFrontend  stopped\n(Not started with npm run app:start.)')
@@ -141,16 +141,16 @@ describe('scripts: the command line', () => {
 
   it('finds nothing to stop, as often as it is asked', () => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const result = runNode(['scripts/app.ts', 'stop'], env(), 30_000)
+      const result = runNode(['--import', './scripts/require-runtime.ts', 'scripts/app.ts', 'stop'], env(), 30_000)
       expect(result.status).toBe(0)
       expect(result.stdout).toContain('Nothing to stop')
     }
   })
 
   it('explains invalid settings and unknown commands without starting anything', () => {
-    const invalid = runNode(['scripts/app.ts', 'start', '--api-port', 'x'], env(), 30_000)
-    const unknownOption = runNode(['scripts/app.ts', 'start', '--port', '1'], env(), 30_000)
-    const unknownCommand = runNode(['scripts/app.ts', 'restart'], env(), 30_000)
+    const invalid = runNode(['--import', './scripts/require-runtime.ts', 'scripts/app.ts', 'start', '--api-port', 'x'], env(), 30_000)
+    const unknownOption = runNode(['--import', './scripts/require-runtime.ts', 'scripts/app.ts', 'start', '--port', '1'], env(), 30_000)
+    const unknownCommand = runNode(['--import', './scripts/require-runtime.ts', 'scripts/app.ts', 'restart'], env(), 30_000)
 
     expect([invalid.status, invalid.stderr.trim()]).toEqual([1, '--api-port must be a port from 1 to 65535, got "x".'])
     expect(unknownOption.status).toBe(2)

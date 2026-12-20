@@ -17,6 +17,8 @@ the JSON request to the database and back.
 - [Database](#database)
 - [Running the application](#running-the-application)
 - [Reviewer workflow: review:01 to review:07](#reviewer-workflow-review01-to-review07)
+- [Which verification command to run](#which-verification-command-to-run)
+- [Development feedback: check:fast](#development-feedback-checkfast)
 - [Complete verification: check:all](#complete-verification-checkall)
 - [Test-drive search, filters and sorting](#test-drive-search-filters-and-sorting)
 - [Browser checklist](#browser-checklist)
@@ -38,7 +40,7 @@ changing tab sends no request.
 - **Trading:** book a trade with a symbol, a side (Buy or Sell), a quantity and a price. Every
   trade is booked **Pending**, with no execution time: the form has no status and no execution
   time, and the API refuses a booking as Executed or Cancelled and any execution time. The trade is
-  then executed, separately, from Trade History or Trade Details (M7). Quantity and Price accept
+  then executed, separately, from Trade History or Trade Details. Quantity and Price accept
   numbers only: anything but digits and one decimal point is dropped as it is typed or pasted (no
   letters, spaces, separators, signs or exponents). Invalid input is reported
   field by field, every problem at once; a booking refused at the position limit says it was
@@ -48,40 +50,54 @@ changing tab sends no request.
   trades only) and **Average cost** (from the same trades), Long, Short, or Flat for a symbol with
   only Pending trades. Pending and Cancelled trades count in neither. The page shows no Pending or
   Projected net anywhere: the API still calculates and sends them, but Pending exposure is a
-  deferred feature, with no column, Columns choice or summary for it. 25 rows in view under a
-  header that stays put, the rest scrolling inside the grid. Above it, the number of open positions ("Total: 167 positions"), counted from
-  the loaded list rather than the rows in view; the master grid on the next tab shows the same
-  total from the same list.
-- **Positions & Trade Details:** the open positions as a master grid; choose one (click it, or
-  move with the arrow keys and press Enter) to see its trades, a page at a time from the server,
-  matched on the exact symbol (`symbolMatch=exact`, so MS never lists MSFT or MSTR), with the
-  position's summary (its Executed net, average cost and trade count), each trade's status, Previous
-  and Next, 25/50/100 a page and sorting by Executed at, Quantity or Price. The first column,
-  **Actions**, has two icon buttons on every row: **Edit** (a pencil) opens the **Trade details**
-  dialog, which offers **Execute**, **Keep Pending** and **Cancel trade** with a reason for a Pending
-  trade (an Executed or Cancelled trade is shown read only); **History** (a clock) opens the same
-  dialog with the trade's audit history, read only. **Cancel a Pending trade in …**
-  lists the symbol's Pending trades (side, quantity, price, when booked and id) to choose one. Side by side on a wide screen, stacked (with a button that moves to the
-  trades) on a narrow one.
+  deferred feature, with no column, Columns choice or summary for it. Previous and Next page
+  the list, 25, 50 or 100 a page, with 25 rows in view under a header that stays put. Search by all or part of a symbol, or
+  tick **Exact symbol**; this search is independent of Positions & Trade Details and of Trade
+  History. Every data column sorts, including Direction. **Clear All Filters** clears this tab's
+  search only. Above it, the number of listed positions ("Total: 179 positions" on the 25,000-trade
+  benchmark, including symbols that only have Pending trades), counted from the loaded list rather
+  than the rows in view; the master grid on the next tab shows the same total from the same list.
+  Executed nets are shown to 2 decimal places.
+- **Positions & Trade Details:** the listed positions as a master grid; choose one (click it, or
+  move with the arrow keys, Home, End, Page Up or Page Down: the row you land on is selected) to
+  see its trades, a page at a time from the server, matched on the exact symbol (`symbolMatch=exact`,
+  so MS never lists MSFT or MSTR), with the position's summary (its Executed net, average cost and
+  trade count), each trade's status, Previous and Next, 25/50/100 a page and sorting on every data
+  column. Search the positions by all or part of a symbol, or tick **Exact symbol** to match the
+  whole symbol; this search is independent of Trading and of Trade History. **Clear All Filters**
+  clears this tab's search and Exact symbol, and the chosen position with its trades. If a search
+  or a refresh hides the chosen position, that selection and its trades are cleared. The first
+  column, **Actions**, has **Trade Details** and **Copy Trade ID** on every row: Trade Details opens
+  the one **Trade details** dialog with the trade, its status, timestamps, cancellation information
+  and audit history, and offers **Execute** and **Cancel trade** for a Pending trade, each with
+  confirmation (an Executed or Cancelled trade is shown read only). **Cancel a Pending trade in …**
+  lists the symbol's Pending trades (side, quantity, price, when booked and id) to choose one. Side
+  by side on a wide screen, stacked (with a button that moves to the trades) on a narrow one.
 - **Trade History:** every trade, newest execution first, 50 a page (25 or 100 on request), with
   Previous and Next above and below the table and the range ("51–100 of 25,000 trades"). Each
   logical trade is listed once with its **Status** (Pending, Executed or Cancelled, each written out
   and drawn differently: an outline for Pending, struck through for Cancelled, whose reason is the
   tooltip); a cancellation record is never listed as a trade, and a Pending trade shows a dash for
-  its execution time. The first column, **Actions**, holds each row's details button (an
-  information icon, "Trade details" as its tooltip), on every trade: it opens the **Trade details**
-  dialog with every field of the trade (status, quantity, price, notional, execution time, who
-  booked and last updated it and when, booking sequence and id, and a cancelled trade's reason and
-  cancellation record). For a Pending trade the dialog offers **Execute**, **Keep Pending**, and a
-  reason with **Cancel trade**; an Executed or Cancelled trade is final, shown read only with
-  **Close**. A close button (×) and Escape also close it. Beside it, the **History** button (a
-  clock) opens the same dialog with the trade's audit history, read only. Search by all or part of a
-  symbol, filter by side and by execution dates in your time zone (daylight-saving days
-  included exactly), and sort by the Executed at, Symbol, Quantity or Price header. The API filters, sorts (decimals by exact value), counts and pages; the page never loads
+  its execution time. The first column, **Actions**, holds **Trade Details** and **Copy Trade ID**.
+  Trade Details opens the same **Trade details** dialog as Positions & Trade Details, with every
+  field of the trade (status, quantity, price, notional, execution time, who booked and last
+  updated it and when, booking sequence and id, a cancelled trade's reason and cancellation record,
+  and the audit history). For a Pending trade the dialog offers **Execute**, **Keep Pending**, and a
+  reason with **Cancel trade**; Execute and Cancel each ask for confirmation, and dismissing the
+  confirmation changes nothing. An Executed or Cancelled trade is final, shown read only with
+  **Close**. A close button (×) and Escape dismiss a confirmation first, then close the dialog.
+  Search by all or part of a symbol, or
+  tick **Exact symbol**; filter by side and by execution dates in your time zone (daylight-saving
+  days included exactly). Filters apply automatically: a symbol after a short pause, side and Exact
+  symbol at once, and a date once it is complete (chosen from the calendar, or after you finish
+  typing and leave the field). Typing a year, month or day one digit at a time does not filter
+  until the date is finished. **Clear All Filters** resets the filters and the page, and keeps the
+  sort and page size. Sort by any data column header. The API filters, sorts (decimals by exact
+  value, dates as timestamps, notional by quantity × price), counts and pages; the page never loads
   the whole history.
-- **Grids you can arrange:** in both Positions grids and the Trade Details, drag a column's
+- **Grids you can arrange:** in both Positions grids, the Trade Details and Trade History, drag a column's
   header edge to resize it (or focus the edge and use the arrow keys; Enter fits the contents),
-  down to a least width that keeps the header readable; **Columns** shows and hides optional
+  down to a least width that keeps the header readable. In both Positions grids and the Trade Details, **Columns** shows and hides optional
   columns (the identifying one, and Trade Details' Actions, always stay) and says how many are shown ("4 of 4 columns shown" in a Positions grid);
   **Show all columns** shows every column, those hidden by default included, each in its place
   and with the width it had, and is marked unavailable once all are shown; **Restore default
@@ -89,29 +105,39 @@ changing tab sends no request.
   again), and is likewise marked unavailable, keeping focus, once the defaults are shown; **Reset
   column widths** sizes the columns by their contents again. Hidden columns leave no gap; tables
   scroll sideways inside their own box, never the page.
-- **Executing a Pending trade:** **Execute** in Trade History's **Trade details** dialog, or, in
-  Trade Details, **Execute…** and **Confirm execution** in a dialog that shows the trade; either
-  way focus starts on **Keep Pending**. Nothing is typed and nothing but the trade's id is
-  sent: the server executes it in one transaction, with its own clock as the execution time, and
-  records it as User. The same trade becomes Executed (no record is added) and counts in the
-  Executed net and average cost from then on. Confirm can be pressed once (it shows "Executing…"
-  until the answer); a refusal is explained (a trade already executed or cancelled elsewhere, one
-  that no longer exists, an execution the position limit refuses), and the trade list, the
-  positions and the Trade Details are loaded again after it, or after a successful execution. The
-  page behind is inert while the dialog is open; Escape or **Keep Pending** closes it, and focus
-  returns to what opened it.
-- **Cancelling a Pending trade:** in Trade History, the **Trade details** dialog has the reason and
-  **Cancel trade**; in Trade Details, a dialog shows the trade (or lets you choose among the
-  symbol's Pending trades). Either asks for a reason (required, up to 500 characters, no line
-  breaks or other control characters) and for confirmation. It sends only the reason: the server
-  records the cancellation as Admin, with its own time and a cancellation record. Confirm can be
-  pressed once (it shows "Cancelling…" until the answer); a refusal is explained (a reason the API
-  did not accept, a trade already cancelled, one that no longer exists), and after a successful,
-  or a refused because out of date, cancellation the trade list, the positions and the Trade
-  Details are loaded again. The page behind is inert while the dialog is open; Escape, **Keep
-  Pending** (Trade History) or **Keep trade** (Trade Details) closes it, and focus returns to what
-  opened it.
-- **Audit history:** a trade's **History** button, in Trade History or Trade Details, opens the
+- **Executing a Pending trade:** **Execute** in the **Trade details** dialog, opened from Trade
+  History or from Positions & Trade Details, then **Confirm execution**. Focus starts on **Keep
+  Pending** in the dialog, and on **Keep Pending** again on the confirmation, so Enter never
+  executes by accident. Dismissing the confirmation changes nothing and puts focus back on
+  **Execute**. Nothing is typed and nothing but the
+  trade's id is sent: the server executes it in one transaction, with its own clock as the
+  execution time, and records it as User. The same trade becomes Executed (no record is added) and
+  counts in the Executed net and average cost from then on. Confirm can be pressed once (it shows
+  "Executing…" until the answer); a refusal is explained (a trade already executed or cancelled
+  elsewhere, one that no longer exists, an execution the position limit refuses), and the trade
+  list, the positions and the Trade Details are loaded again after it, or after a successful
+  execution, keeping the filters, sort, page size and chosen position where they still apply. The
+  page behind is inert while the dialog is open. During a confirmation, Escape or the close
+  button dismisses the confirmation; otherwise Escape or **Keep Pending** closes the dialog, and
+  focus returns to what opened it.
+- **Cancelling a Pending trade:** the **Trade details** dialog has the reason and **Cancel trade**,
+  then **Confirm cancellation**. In Trade Details, **Cancel a Pending trade in …** still lets you
+  choose among the symbol's Pending trades. A reason is required (up to 500 characters, no line
+  breaks or other control characters). Dismissing the confirmation changes nothing. It sends only
+  the reason: the server records the cancellation as Admin, with its own time and a cancellation
+  record. Confirm can be pressed once (it shows "Cancelling…" until the answer); a refusal is
+  explained (a reason the API did not accept, a trade already cancelled, one that no longer
+  exists), and after a successful, or a refused because out of date, cancellation the trade list,
+  the positions and the Trade Details are loaded again, keeping the current filters and sort. The
+  page behind is inert while the dialog is open. During a confirmation, Escape or the close
+  button dismisses the confirmation; otherwise Escape, **Keep Pending** or **Keep trade** closes
+  the dialog, and focus returns to what opened it.
+- **Copy Trade ID:** each trade row in Trade History and Trade Details, and the Trade details
+  dialog, can copy the complete id. A cancelled trade's dialog also copies its cancellation record
+  id, labelled as such. Success changes that control's icon to a copied mark; at most one copied
+  icon is active. A failed copy is reported in words beside the button, whole, and is not shown as
+  copied.
+- **Audit history:** **Trade Details**, in Trade History or Positions & Trade Details, opens the
   **Trade details** dialog with its history from the database's audit trail
   (`scope=logical`): the original's entries and its cancellation record's in one timeline, oldest
   first, each with what happened ("Trade booked by User as Pending", "Trade executed by User",
@@ -123,9 +149,10 @@ changing tab sends no request.
   places, rounded half to even on the decimal text itself. The exact value is in the tooltip, read
   out to screen readers after the rounded one, and shown beside it when the grid's **Exact values**
   checkbox is checked (one tab stop, for keyboard users; unchecked at first). In Trade Details it
-  also governs the chosen position's average cost above the grid, which otherwise shows two places
-  only. Quantities are shown with every digit. Only the
-  display is rounded: the API, the database and the accounting keep every digit.
+  also governs the chosen position's executed net and average cost above the grid, which otherwise
+  show two places only. Quantities and executed nets are shown to 2 decimal places the same way,
+  unless Exact values is checked. Only the display is rounded: the API, the database and the
+  accounting keep every digit.
 - **Exact decimals:** values are read from the JSON source text, calculated with `decimal.js`,
   stored as text and written back without passing through a binary floating-point number.
 - **Times** are shown in your time zone with their UTC offset (the UTC value in the tooltip).
@@ -148,7 +175,7 @@ changing tab sends no request.
 
 | Part | Technology |
 | --- | --- |
-| Runtime | Node.js 22.21.0 exactly, with npm 10.9.4 and SQLite 3.50.4 |
+| Runtime | Node.js >=22.13.0 <23, verified on 22.21.0 and 22.23.5, with npm 10.9.4 / 10.9.9 and SQLite 3.50.4 / 3.54.1 |
 | API | TypeScript, Fastify 5, TypeBox schemas, `@fastify/swagger` and Swagger UI |
 | Persistence | SQLite through Node's built-in `node:sqlite`, Drizzle ORM and drizzle-kit (`1.0.0-rc.5-5935859`) |
 | Decimals | `decimal.js` |
@@ -162,15 +189,15 @@ There is no database server, Docker image or external service. npm workspaces ho
 
 ## Screenshots
 
-The three tabs on the reviewer's benchmark (25,000 trades, 167 open positions), taken by
+The three tabs on the reviewer's benchmark (25,000 logical trades, 179 listed positions), taken by
 `npm run check:ui` in headless Chrome 157 on 2026-11-22, after Trade History's details dialog was added, dark theme.
-The Positions grids show the actual position only (Executed net and average cost): since M6 Phase 2
-the page offers no Pending or Projected net.
+The Positions grids show the actual position only (Executed net and average cost): the page
+offers no Pending or Projected net. Those nets stay on the API for a later enhancement.
 
 | | Desktop (1280 px) | Tablet (768 px) | Phone (390 px) |
 | --- | --- | --- | --- |
-| Trading | ![Trading at 1280 px: the booking form and the Positions grid, 25 of 167 positions in view](docs/screenshots/ui-1280-benchmark-trading.png) | ![Trading at 768 px: the form above the Positions grid](docs/screenshots/ui-768-benchmark-trading.png) | ![Trading at 390 px: the Positions grid scrolling sideways in its own box](docs/screenshots/ui-390-benchmark-trading.png) |
-| Positions & Trade Details | ![Positions & Trade Details at 1280 px: MSFT chosen, its 831 trades sorted by price, page 1 of 34](docs/screenshots/ui-1280-benchmark-details.png) | ![Positions & Trade Details at 768 px: the open positions above MSFT's trades](docs/screenshots/ui-768-benchmark-details.png) | ![Positions & Trade Details at 390 px, stacked](docs/screenshots/ui-390-benchmark-details.png) |
+| Trading | ![Trading at 1280 px: the booking form and the Positions grid, 25 of 179 positions in view](docs/screenshots/ui-1280-benchmark-trading.png) | ![Trading at 768 px: the form above the Positions grid](docs/screenshots/ui-768-benchmark-trading.png) | ![Trading at 390 px: the Positions grid scrolling sideways in its own box](docs/screenshots/ui-390-benchmark-trading.png) |
+| Positions & Trade Details | ![Positions & Trade Details at 1280 px: MSFT chosen, its 831 trades sorted by price, page 1 of 34](docs/screenshots/ui-1280-benchmark-details.png) | ![Positions & Trade Details at 768 px: the listed positions above MSFT's trades](docs/screenshots/ui-768-benchmark-details.png) | ![Positions & Trade Details at 390 px, stacked](docs/screenshots/ui-390-benchmark-details.png) |
 | Trade History | ![Trade History at 1280 px: page 1 of 500 of 25,000 trades](docs/screenshots/ui-1280-benchmark-history.png) | ![Trade History at 768 px](docs/screenshots/ui-768-benchmark-history.png) | ![Trade History at 390 px: the table scrolling within its box](docs/screenshots/ui-390-benchmark-history.png) |
 
 Show all columns in Trade Details at 1280 px, with the list still open, every column shown and
@@ -194,8 +221,8 @@ local time is meant and the page while the API is unavailable, are in
 
 | Tool | Required | Notes |
 | --- | --- | --- |
-| Node.js 22.21.0 | Yes | Exactly this version: `22.21.0` in every `engines` field and in `.nvmrc` (see [Node.js versions](#nodejs-versions)) |
-| npm 10.9.4 | Yes | The npm bundled with Node.js 22.21.0 |
+| Node.js >=22.13.0 <23 | Yes | `>=22.13.0 <23` in every `engines` field; `.nvmrc` holds 22.21.0 (see [Node.js versions](#nodejs-versions)) |
+| npm 10.9.4 or 10.9.9 | Recorded | The npm bundled with the verified Node.js 22.21.0 or 22.23.5. Other npm versions are not a fail gate. |
 | Git | Yes | To clone the repository |
 | A web browser | For the frontend | Any current Chrome, Edge, Firefox or Safari |
 
@@ -204,21 +231,30 @@ package compiles native code or runs an install script.
 
 ### Node.js versions
 
-**Supported and verified: Node.js 22.21.0 only** (`22.21.0` in every `engines` field and in
-`.nvmrc`), with the npm and SQLite it bundles:
+**Supported: Node.js `>=22.13.0 <23`**, with the same rule on install, startup, the npm commands,
+`review:01` and `check:all`. `.nvmrc` holds 22.21.0. A supported runtime must also provide
+`node:sqlite`, `JSON.rawJSON` and JSON source text.
+
+**Verified: Node.js 22.21.0 and 22.23.5**, with the npm and SQLite they bundle:
 
 | Node.js | npm | SQLite (`node:sqlite`) |
 | --- | --- | --- |
 | 22.21.0 | 10.9.4 | 3.50.4 |
+| 22.23.5 | 10.9.9 | 3.54.1 |
 
-`review:01` (and so `check:all`) reports 22.21.0 as PASS and every other version, newer or older,
-as FAIL. The server itself checks features, not the version: it refuses to start if `node:sqlite`,
-`JSON.rawJSON` or JSON source text is missing. Until 2026-11-20 the policy was `^22.21.0`, and
-Node.js 22.23.1 was verified as well (the results are kept in [Platform support](#platform-support));
-22.23.1 is no longer supported or verified.
+On a supported runtime, `review:01` (and so `check:all`) reports a Node.js 22 release in that
+range as PASS. Every other version, newer or older, never reaches that report: the project's npm
+commands, including `review:01`, refuse it first with the startup message and exit 1. The server,
+`db:migrate` and the project's npm commands apply the same range and the same feature check. Until 2026-11-20 the policy was `^22.21.0`, and
+Node.js 22.23.1 was verified as well (the results are kept in
+[Platform support](#platform-support)). Nearby 22.x releases such as 22.23.1 are supported again
+when they fall in the range; they are not among the two verified runtimes. 22.21.0 remains the
+`.nvmrc` default because it was the original verified baseline; 22.23.5 is verified because that
+is the runtime used in the current sandbox (npm 10.9.9, SQLite 3.54.1).
 
 **Expected `npm ci` warnings.** Six development-only packages in the locked versions declare
-`^22.22.2 || ^24.15.0 || >=26.0.0`, so npm prints `EBADENGINE` for each on 22.21.0:
+`^22.22.2 || ^24.15.0 || >=26.0.0`, so npm prints `EBADENGINE` for each on a supported Node.js
+below 22.22.2, including 22.21.0:
 
 | Package | Used through |
 | --- | --- |
@@ -229,21 +265,22 @@ Node.js 22.23.1 was verified as well (the results are kept in [Platform support]
 The warnings are not resolved; they are accepted, and not suppressed. None of these packages is
 part of the application or its build: they run only in the frontend tests. On 22.21.0 every check
 passed with them, the complete frontend test suite included, but they are used outside the range
-their authors support, so a behaviour the tests do not exercise could differ. Versions that
+their authors support, so a behaviour the tests do not exercise could differ. The same warnings
+appear on every supported release below 22.22.2. Versions that
 declare support for 22.21.0 exist (`jsdom` 29.1.1, and `@vue/test-utils` 2.4.x or an npm override
 for `nopt`); changing them has not been approved or tested.
 
-On Windows, a portable Node.js 22.21.0 (the `node-v22.21.0-win-x64.zip` from
-<https://nodejs.org/dist/v22.21.0/>, checked against its `SHASUMS256.txt`) can be used per shell
+On Windows, a portable Node.js 22.21.0 or 22.23.5 (the matching `node-v…-win-x64.zip` from
+<https://nodejs.org/dist/>, checked against its `SHASUMS256.txt`) can be used per shell
 without changing the installed Node.js or `PATH` for anything else: put its folder first in that
 shell's `PATH` (PowerShell: `$env:PATH = "<folder>;$env:PATH"`). Elsewhere, a version manager that
 reads `.nvmrc` installs 22.21.0: `nvm install` with [nvm](https://github.com/nvm-sh/nvm) or
 `fnm install` with [fnm](https://github.com/Schniz/fnm); on Windows also `nvm install 22.21.0`
-with [nvm-windows](https://github.com/coreybutler/nvm-windows). Check with:
+or `nvm install 22.23.5` with [nvm-windows](https://github.com/coreybutler/nvm-windows). Check with:
 
 ```bash
-node --version   # v22.21.0
-npm --version    # 10.9.4
+node --version   # a 22.x release from v22.13.0 up to, but not including, v23
+npm --version    # 10.9.4 or 10.9.9 on the verified Node.js releases
 ```
 ## Getting started
 
@@ -254,8 +291,11 @@ npm ci           # installs the exact versions in package-lock.json, for the API
 npm run verify   # lint, typecheck, build and run every test
 ```
 
-`npm run verify` exiting with code 0 means the setup works. Run every command in this README from
-the repository root.
+`npm run verify` exiting with code 0 means the setup works. After that, use
+[Which verification command to run](#which-verification-command-to-run): `check:fast` when a new
+task starts and while editing, `verify` for a full local test pass, and `check:all` for acceptance.
+Day-to-day work leaves failure detection out. Run every command in this README from the repository
+root.
 
 ## Database
 
@@ -280,7 +320,7 @@ booking sequence never goes back. It also creates `trade_audit`, which SQLite tr
 snapshot of every column of a trade at each insert, update and delete (`Inserted`, `Updated`,
 `Deleted`, by `System`, at SQLite's UTC time); its entries can never be changed or removed, and
 no entry is invented for trades that existed before. The API serves all of it (see [API](#api));
-the page does not show it yet. Later migrations add partial indexes on Executed trades and on
+the Trade Details dialog shows the logical audit history. Later migrations add partial indexes on Executed trades and on
 logical trades (no rebuild, no row changed). **Back up an
 existing database before the API or `db:migrate` upgrades it** (see the
 [setup guide](docs/setup.md#database)); the upgrade is one transaction, applied completely or not
@@ -381,16 +421,20 @@ On Linux and macOS use `db=/tmp/tb-review/seed.db` and `"$db"`.
 - **`db:seed -- --count <n> --database <path> [--seed <text>]`** seeds an empty trade table:
   a new file is created and migrated as the API would at startup; an existing Trade Blotter
   database must have no trades (clear it first). The trades are deterministic: the same count and
-  seed (default `trade-blotter`) give the same trades every time (dataset version 2). They cover
-  181 symbols, some traded thousands of times and a dozen only a handful (MS, MSFT and MSTR share
-  letters; BRK.B and BF.B have punctuation; several trade at prices with up to ten decimal places),
-  Buy and Sell, executions from 2025-01-02 to 2026-10-30 across several daylight-saving changes,
-  repeated execution times, quantities and prices, and trades that open, increase, reduce, close
-  and cross positions. The 25,000-trade benchmark leaves 167 open positions, 89 long and 78
-  short, many with fractional quantities and average costs beyond two decimal places. Every
-  trade is validated by the application's own rules, all are inserted in one transaction (in
-  batches, so 25,000 take a few seconds), and they are read back through the application,
-  counted and checked with its accounting. It prints the verified count and the time taken.
+  seed (default `trade-blotter`) give the same trades every time (dataset version 3). `--count` is
+  the number of logical trades. Each is booked Pending, then left Pending, executed, or cancelled,
+  so Executed and Cancelled trades have the Pending booking that produced them. A cancellation
+  adds its cancellation row. They cover 181 symbols, some traded thousands of times and a dozen
+  only a handful (MS, MSFT and MSTR share letters; BRK.B and BF.B have punctuation; several trade
+  at prices with up to ten decimal places), Buy and Sell, bookings from 2025-01-02 to 2026-10-30
+  across several daylight-saving changes, repeated times, quantities and prices, and Executed
+  trades that open, increase, reduce, close and cross positions. When the count is at least 100,
+  MS is present and its Executed net is not zero. The 25,000-trade benchmark leaves 162 open
+  Executed positions, 88 long and 74 short, and lists 179 symbols (17 of them with only Pending
+  trades), many with fractional quantities and average costs beyond two decimal places. Every
+  trade is validated by the application's own rules, all are stored in one transaction, and they
+  are read back through the application, counted and checked with its accounting. It prints the
+  verified logical count, the physical row count, the listed positions and the time taken.
 - **`db:clear -- --database <path> --confirm`** removes every trade and nothing else: the file,
   its schema and its migrations stay. SQLite's record of the highest booking sequence also stays,
   so booking sequences are never reused: trades seeded after a clear continue from there. It
@@ -405,9 +449,9 @@ On Linux and macOS use `db=/tmp/tb-review/seed.db` and `"$db"`.
 
 ### API performance: perf:api
 
-Measures the running API on a seeded database, 62 scenarios in all: 14 of `GET /trades` (every
+Measures the running API on a seeded database, 118 scenarios in all: 28 of `GET /trades` (every
 trade, a partial symbol search, each side, an execution-date range, all three combined, and every
-sort field in both directions), 47 of `GET /trades/page` (the first, a middle and the last page,
+sort field in both directions), 89 of `GET /trades/page` (the first, a middle and the last page,
 50 and 100 a page, in every sort order, alone and with each filter), and `GET /positions`. In
 PowerShell:
 
@@ -497,7 +541,7 @@ npm run perf:ui:sizes -- --database $db        # 100, 1,000, 10,000 and 25,000 t
   profile are never touched, and closes it and removes the profile at the end, also after an error
   or Ctrl+C. It drives the browser over the DevTools protocol with Node.js's built-in WebSocket;
   nothing is installed.
-- **What it measures.** It uses the page's own controls: real mouse clicks on Apply and Clear and
+- **What it measures.** It uses the page's own controls: filters apply as they are set, real mouse clicks on Clear All Filters and
   real key presses; the selects and dates are set and their change events fired. An action is done
   when the table shows the expected rows from a request made after it, with no update in progress,
   and the browser has produced the next frame (to within one frame). For each action it reports the
@@ -561,13 +605,13 @@ npm run review:07   # stop
 
 | Command | What it does | Result and observed time (Windows 11, from a clean `.run/review/`; times are observations, not guarantees, and vary with the machine and its load) |
 | --- | --- | --- |
-| `review:01` | Checks the Node.js version (PASS on a verified version, WARN on another 22.x from 22.21.0, FAIL otherwise; see [Node.js versions](#nodejs-versions)), npm, every installed package against `package-lock.json`, SQLite and the four ports; looks for Chrome or Chromium; creates and migrates `benchmark.db` and `scratch.db`, or preserves and replaces one holding other trades (see Data below); fingerprints the development database | 13 PASS, 4 s (the first run after the dataset changed: 11 PASS and 2 WARN, one for each database preserved and replaced) |
-| `review:02` | Seeds 25,000 benchmark trades and 120 scratch trades (dataset version 2), or recognises them by their fingerprint | 2 PASS, 13 s |
-| `review:03` | Builds if anything is missing or older than its sources; starts the benchmark pair (API 5391, frontend 4191) and the scratch pair (API 5392, frontend 4192) and confirms both | 3 PASS, 19 s |
-| `review:04` | 56 functional checks against the running applications, each compared with the database: `GET /trades` unchanged, pages, sizes, sorts, exact decimals, ties, filters, invalid parameters, positions, the frontends, and on a throwaway database bookings (Pending, no actual position, Executed bookings refused) and executions (in place at the server clock, a second execution and a cancellation of it refused, then listed and in the positions) | 56 PASS, 10 s |
-| `review:05` | `lint`, `typecheck`, `build`, both test suites and `db:check`, each with a log in `.run/review/logs/`; then the 64 UI checks (`check:ui`) in a real browser, with screenshots in `.run/review/ui-check/<time>/`. Without a browser the UI checks are SKIPPED and the result is INCOMPLETE | 72 PASS (6 commands, 65 UI checks, no console errors) and 1 WARN (one Linux-only test skipped on Windows); observed 437 s, about 7.3 min, in `check:all` run `20261122T011915.335Z-3961c7` (the server tests alone 310 s) |
-| `review:06` | The API benchmark (62 scenarios) and the UI benchmark (17 scenarios) on 25,000 trades; results in `.run/review/perf/` | 2 PASS, 3 min |
-| `review:07` | Stops the reviewer's applications after confirming they are its own; compares the development database with step 01 | 3 PASS, 17 s |
+| `review:01` | Refuses an unsupported Node.js before any check runs (see [Node.js versions](#nodejs-versions)); on a supported runtime, checks the Node.js version (PASS on a 22.x release in `>=22.13.0 <23`), npm, every installed package against `package-lock.json`, SQLite and the four ports; looks for Chrome or Chromium; creates and migrates `benchmark.db` and `scratch.db`, or preserves and replaces one holding other trades (see Data below); fingerprints the development database | 13 PASS, 0.2 s in `check:all` run `20261220T020616.163Z-2e91f7` (the first run after the dataset changed: 11 PASS and 2 WARN, one for each database preserved and replaced) |
+| `review:02` | Seeds 25,000 benchmark trades and 120 scratch trades (dataset version 3), or recognises them by their fingerprint | 2 PASS, 13 s in that run (observed on dataset version 2) |
+| `review:03` | Builds if anything is missing or older than its sources; starts the benchmark pair (API 5391, frontend 4191) and the scratch pair (API 5392, frontend 4192) and confirms both | 3 PASS, 13 s in that run |
+| `review:04` | 56 functional checks against the running applications, each compared with the database: `GET /trades` unchanged, pages, sizes, sorts, exact decimals, ties, filters, invalid parameters, positions, the frontends, and on a throwaway database bookings (Pending, no actual position, Executed bookings refused) and executions (in place at the server clock, a second execution and a cancellation of it refused, then listed and in the positions) | 56 PASS, 20 s in that run |
+| `review:05` | `lint`, `typecheck`, `build`, both test suites and `db:check`, each with a log in `.run/review/logs/`; then the 72 UI checks (`check:ui`) in a real browser, with screenshots in `.run/review/ui-check/<time>/`. Without a browser the UI checks are SKIPPED and the result is INCOMPLETE | 78 PASS (6 commands, 71 UI checks, no console errors) and 1 WARN (one Linux-only test skipped on Windows); observed 647 s, about 10.8 min, in `check:all` run `20261220T020616.163Z-2e91f7` (the server tests alone 412 s). On 2026-11-22, run `20261122T011915.335Z-3961c7` recorded 72 PASS with 65 UI checks in 437 s |
+| `review:06` | The API benchmark (118 scenarios) and the UI benchmark (17 scenarios) on 25,000 trades; results in `.run/review/perf/` | 2 PASS, 776 s in that run |
+| `review:07` | Stops the reviewer's applications after confirming they are its own; compares the development database with step 01 | 3 PASS, 6.4 s in that run |
 
 Each command prints one line per check, PASS, FAIL, WARN or SKIPPED, then the counts and the
 result, and exits **0** (passed; warnings allowed), **1** (something failed) or **3**
@@ -597,8 +641,9 @@ running applications, and stop says when nothing is running.
 
 - **Data.** A database is recognised by its dataset's identity: the seed generator's version and
   the SHA-256 fingerprint of every trade, never its count. `review:02` never reseeds or clears.
-  Scratch trades you book are kept. A database that holds anything else (an earlier dataset
-  version, changed trades, or trades booked into the benchmark) is copied into a verified backup
+  Scratch trades you book are kept. Executing or cancelling a seeded Pending trade on scratch
+  keeps that database: the seed's booking identity is unchanged. A database that holds anything
+  else (an earlier dataset version, changed trades, or trades booked into the benchmark) is copied into a verified backup
   in `.run/review/backups/` by `review:01`, and only then replaced by a new database for
   `review:02` to seed; `review:01` reports it as a WARN with the backup's folder. A file that is
   not a sound Trade Blotter database is never replaced. See the
@@ -634,18 +679,39 @@ Under WSL the tools run as Linux processes, which cannot drive a Windows browser
 programs are never chosen there. `review:01` reports which browser it found; without one, steps
 05 and 06 report their browser parts SKIPPED and end INCOMPLETE (exit code 3), never as passed.
 
+## Which verification command to run
+
+Use the smallest command that answers the question you have now. Day-to-day work, and the start
+of a new task, leave failure detection out: do not run `npm run check:failures` or `npm run check:all`
+for those.
+
+| When | Command | What it is |
+| --- | --- | --- |
+| Starting a new task, or after each edit | `npm run check:fast` | Development feedback: lint, typecheck, build, schema, documentation, application tests, client tests and the quick tooling tests. Leaves failure detection out |
+| Before a commit, or after a tooling change | `npm run verify` | Lint, typecheck, build and every test, including the slow `server/test/scripts` suite. Leaves failure detection out |
+| A UI change that needs a real browser | `npm run build` then `npm run check:ui` | The 72 page checks in headless Chrome, Edge or Chromium |
+| Most of acceptance, without the benchmarks | `npm run check:all -- --quick` | Everything `check:all` runs except step 06; a pass is `QUICK PASSED`, never complete verification |
+| Milestone sign-off | `npm run check:all` | Comprehensive acceptance, including the reviewer workflow, browser checks, benchmarks and failure detection |
+
+`check:all` already runs lint, typecheck, build and every test, so a full acceptance run does not
+also need `verify` unless both results must be recorded. M5 was marked delivered on 2026-12-20 after
+both `verify` and `check:all` (run `20261220T020616.163Z-2e91f7`) were recorded on Node.js 22.23.5.
+Later source changes after that run are not covered by those recorded results until acceptance is run again.
+While editing, and when a new task starts, `check:fast` is the usual command.
+
 ## Development feedback: check:fast
 
 ```powershell
-npm run check:fast                 # development feedback in about two minutes; never acceptance
+npm run check:fast                 # development feedback for the edit loop; not acceptance
 ```
 
-`check:fast` is for the edit, test, edit loop: the project's own npm scripts, each a PASS or a FAIL
-with its log in `.run/check-fast/<run id>/` and a `summary.json`. It never starts an application,
-a browser or a benchmark, uses no port of its own and touches no development or reviewer database
-(the tests make their own in the temp folder, as `npm test` always does). **`npm run check:all`
-remains the comprehensive acceptance**: a passing `check:fast` is never reported as complete
-verification, and its last line says so.
+`check:fast` is for starting a new task and for the edit, test, edit loop: the project's own npm
+scripts, each a PASS or a FAIL with its log in `.run/check-fast/<run id>/` and a `summary.json`.
+It never starts an application, a browser or a benchmark, uses no port of its own and touches no
+development or reviewer database (the tests make their own in the temp folder, as `npm test`
+always does). It leaves failure detection out. **`npm run check:all` remains the comprehensive
+acceptance**: a passing `check:fast` is never reported as complete verification, and its last
+line says so.
 
 The checks run in four groups, one after another:
 
@@ -674,17 +740,21 @@ an unknown argument.
 Observed on 2026-11-22 on Windows 11 (run `20261122T020315465Z`, not a guarantee): 8 PASS in 121 s; lint,
 typecheck, build, schema and documentation checks together 41 s, the server application tests 29 s,
 the client tests 29 s and the quick tooling tests 22 s. `check:all` took 1,051 s the same day
-(run `20261122T020547.013Z-5fa17b`).
+(run `20261122T020547.013Z-5fa17b`). The M5 UI Usability `check:all` on 2026-12-20 (run
+`20261220T020616.163Z-2e91f7`) took 2,440 s on this machine.
 
 ## Complete verification: check:all
 
 One command runs every verification, each run in a folder of its own. It is the acceptance;
-`check:fast` above is development feedback only:
+`check:fast` above is development feedback only. Because this command already includes lint,
+typecheck, build and every test, run `verify` first only when that result must be recorded on its
+own:
 
 ```powershell
 npm run check:all                  # complete verification
 npm run check:all -- --quick       # everything except the benchmarks; never complete verification
 npm run check:all -- --verbose     # every check, command, test and detail as it runs
+npm run check:all -- --deadline-scale 2   # every step deadline, phase limit and grace period doubled
 ```
 
 It is the reviewer workflow (the same seven steps, with every check they make) on reviewer
@@ -701,7 +771,7 @@ available on their own, in `.run/review/`.
 | Lint, typecheck, build | `review:05`'s first three commands |
 | Server tests, Client tests | Every test, counted one by one from vitest's JSON results |
 | Schema check | `db:check` |
-| UI checks in a browser | `check:ui`'s 64 checks and the console |
+| UI checks in a browser | `check:ui`'s 72 checks and the console |
 | Seed and start | `review:02` and `review:03` |
 | Functional checks | `review:04` |
 | Performance benchmarks | `review:06`; left out by `--quick` |
@@ -723,6 +793,12 @@ RESULT: PASSED: complete verification passed (exit code 0)
 **Exit codes:** `0` passed (a quick run that passed ends `QUICK PASSED`, which is not complete
 verification); `1` something failed; `3` a required part could not run, such as the UI checks
 without a browser (`INCOMPLETE`); `2` an unknown option.
+
+**Deadlines.** Each step has a default deadline (`STEP_DEADLINES_MS`: 45 minutes for `review:05`
+and `review:06`, 10 or 15 minutes for the others). `--deadline-scale <n>` multiplies every step
+deadline, every other phase limit (`PHASE_LIMITS_MS`) and the supervisor's grace (`GRACE_MS`).
+`n` must be greater than 0 and at most 100. A slower machine can raise the scale; the default
+scale is 1.
 
 **Unexpected errors, deadlines and clean-up.** Nothing ends a run without a summary, and nothing
 unexpected is reported as passed. `check:all` runs in two processes: `check-all-main.ts` starts
@@ -819,13 +895,13 @@ frontend, book a few trades and try the trade-list controls. Your own database
 from the repository root; [Linux and macOS](#on-linux-and-macos) differs only in how variables are
 set.
 
-**1. Check the tools, install and build** (Node.js 22 from 22.21.0, with its bundled npm; see
+**1. Check the tools, install and build** (Node.js `>=22.13.0 <23`; see
 [Node.js versions](#nodejs-versions)):
 
 ```powershell
-node --version          # v22.21.0, or a later v22
-npm --version           # 10.9.4
-npm ci                  # the exact versions in package-lock.json (EBADENGINE warnings on 22.21.0 are expected)
+node --version          # a 22.x release from v22.13.0, below v23
+npm --version           # 10.9.4 or 10.9.9 on the verified Node.js releases
+npm ci                  # the exact versions in package-lock.json (EBADENGINE warnings below 22.22.2 are expected)
 npm run build           # the API to server/dist/, the frontend to client/dist/
 ```
 
@@ -873,29 +949,29 @@ moment you execute it, so the trades are executed in this order:
 | 10 | BRK.B | Buy | 3 | 9.5 | opens long 3 at 9.5 |
 
 Before each execution the trade is Pending and changes no position; the Positions grid shows the
-actual position, from Executed trades only. Positions then show AAPL long 120 at 152.00, BRK.B long 3 at 9.50, GOOG long 10 at 200.00, NVDA
-short 0.5 at 1,000.00 and TSLA short 15 at 210.75 (average costs to 2 places; quantities exact).
+actual position, from Executed trades only. Positions then show AAPL long 120.00 at 152.00, BRK.B long 3.00 at 9.50, GOOG long 10.00 at 200.00, NVDA
+short 0.50 at 1,000.00 and TSLA short 15.00 at 210.75 (quantities and average costs to 2 places).
 
 **5. Open the Trade History tab and try the controls above and in the trade table.** Filters
-change nothing until you press
-**Apply**; **Clear** resets the filters and the sort, and goes back to page 1. The column headers
-Symbol, Quantity, Price and Executed at sort as soon as you choose them.
+apply automatically. **Clear All Filters** resets the filters and the page, and keeps the sort
+and page size. The column headers sort as soon as you choose them.
 
 | Do this | Expect |
 | --- | --- |
-| Symbol `aPl`, Apply | the three AAPL trades (any case, any part of the symbol), "1–3 of 3 matching trades" |
-| Symbol `sf`, Apply | the two MSFT trades |
-| Side Sell, Apply | the four Sell trades |
-| From and To both today, Apply | every executed trade; a Pending trade, which has no execution time, never matches a date range |
-| From and To both yesterday, Apply | "No trades match these filters." |
-| Symbol `a`, Side Sell, From and To today, Apply | trades 9, 5 and 3, newest execution first |
-| Clear, then choose the Price header | BRK.B at 9.50 first and NVDA at 1,000.00 last: numbers, not text; ↑ beside Price |
+| Symbol `aPl` | the three AAPL trades (any case, any part of the symbol), "1–3 of 3 matching trades" |
+| Symbol `sf` | the two MSFT trades |
+| Symbol `MS` with **Exact symbol** | only a trade whose symbol is MS, not MSFT or MSTR |
+| Side Sell | the four Sell trades |
+| From and To both today | every executed trade; a Pending trade, which has no execution time, never matches a date range |
+| From and To both yesterday | "No trades match these filters." |
+| Symbol `a`, Side Sell, From and To today | trades 9, 5 and 3, newest execution first |
+| Clear All Filters, then choose the Price header | BRK.B at 9.50 first and NVDA at 1,000.00 last: numbers, not text; ↑ beside Price |
 | Choose Price again | descending: NVDA first; ↓ |
 | Choose Executed at, then again | oldest first: trade 1 first, in the order you executed them; then newest first |
-| Symbol `zzz`, Apply | "No trades match these filters.", and no pager |
-| From 2026-03-10, To 2026-03-08, Apply | a message under To; nothing is sent |
-| Side Buy, Apply; then book a Sell | "It is not in the trade list because it does not match the current filters."; it changes no position until executed |
-| Side Buy applied; type `zzz` in Symbol without Apply; choose Quantity | sorted with the applied Side Buy filter only; "Changes not applied yet." stays |
+| Symbol `zzz` | "No trades match these filters.", and no pager |
+| From 2026-03-10, To 2026-03-08 | a message under To; nothing is sent |
+| Side Buy; then book a Sell | "It is not in the trade list because it does not match the current filters."; it changes no position until executed |
+| Type the From year one digit at a time, pausing between digits | the list does not reload until the date is finished and you leave the field |
 | 25 trades per page (either pager) | both pagers change; page 1 |
 | Positions & Trade Details tab: choose AAPL | its 3 trades; MSFT, closed, is not in the list |
 | Book a trade at price 10.125, then check Exact values in Trade History | the price shows 10.12 (half to even), then "10.12 exactly 10.125"; it is Pending; its details button's dialog offers **Execute** and **Cancel trade** |
@@ -917,11 +993,11 @@ curl.exe "http://localhost:5299/trades/page?symbol=aPl&page=1&pageSize=2"
 | --- | --- |
 | Trading: book AAPL Buy 10 at 151 | "Booked as Pending: Buy 10 AAPL at 151. Execute it from Trade History or Trade Details; …"; Positions: AAPL Executed net 120, Average cost 152.00, unchanged |
 | Book PEND Buy 5 at 20 | PEND appears in Positions as Flat: Executed net 0, Average cost 0.00 |
-| Trade History | the two Pending trades are at the end of the list (no execution time), each with a dash for Executed at; every row has only its details and History buttons; a Pending trade's dialog offers **Execute**, **Keep Pending** and **Cancel trade**, an Executed one's only **Close** |
+| Trade History | the two Pending trades are at the end of the list (no execution time), each with a dash for Executed at; every row has only its Trade Details and Copy Trade ID buttons; a Pending trade's dialog offers **Execute**, **Keep Pending** and **Cancel trade**, each action with confirmation, an Executed one's only **Close** |
 | Details button on AAPL 10 at 151; **Execute** | "Executed: Buy 10 AAPL at 151.00, recorded by User. It now counts in the Executed net and average cost."; it shows Executed, with the time you executed it, and its dialog now offers only **Close**; Positions: AAPL 130 at 151.92 |
 | Details button on PEND; **Cancel trade** with no reason | "Enter a reason for the cancellation."; nothing is sent |
 | Type a reason; **Cancel trade** | "Cancelled: Buy 5 PEND at 20.00. Reason: …. Cancellation record …, recorded by Admin."; PEND shows Cancelled (the reason as its tooltip) and leaves Positions |
-| Positions & Trade Details: choose AAPL; the **History** button (clock) on the trade you executed | two entries, oldest first: Trade booked by User as Pending; Trade executed by User; each recorded by System |
+| Positions & Trade Details: choose AAPL; **Trade Details** on the trade you executed | two entries, oldest first: Trade booked by User as Pending; Trade executed by User; each recorded by System |
 | Execute the same trade again with `curl.exe -X POST http://localhost:5299/trades/<id>/execution` | `409` with `invalid-transition`: a trade is executed once |
 | Book AAPL Sell 5 at 160; in Trade Details **Cancel a Pending trade in AAPL…** | the one Pending trade, with its id; cancel it with a reason: AAPL's Executed net stays 130 |
 
@@ -966,8 +1042,11 @@ exact. Use the benchmark frontend, <http://localhost:4191>, for rows 1 to 12 (re
 nothing there; rows 1 to 10 are on the Trade History tab) and the scratch frontend,
 <http://localhost:4192>, for bookings. Times are shown in
 your time zone, and From and To are days in your time zone, so the date-range count in row 8
-(395) holds in New York time; elsewhere it can differ by a few trades. The values are for dataset
-version 2 (see [Sample data](#sample-data-dbseed-and-dbclear)).
+holds in New York time; elsewhere it can differ by a few trades. Rows 1 to 10 and the date-range
+counts were recorded on dataset version 2. Dataset version 3 keeps 25,000 logical trades and
+181 symbols, lists 179 positions and leaves 162 open Executed positions; re-read rows 1 to 10
+on the running benchmark before relying on those earlier first-row and filter counts
+(see [Sample data](#sample-data-dbseed-and-dbclear)).
 
 | # | On | Do this | Expect |
 | --- | --- | --- | --- |
@@ -975,28 +1054,29 @@ version 2 (see [Sample data](#sample-data-dbseed-and-dbclear)).
 | 2 | 4191 | Next, then Next in the lower pager, then Previous | page 2 ("51–100"), page 3 ("101–150"), page 2; both pagers always agree |
 | 3 | 4191 | Tab to Next and press Enter, then Space | the page changes each time and Next keeps the focus, with a visible outline |
 | 4 | 4191 | 25, then 100, then 50 a page | "Page 1 of 1,000", "Page 1 of 250", "Page 1 of 500"; always back to page 1 |
-| 5 | 4191 | Choose Price | ↑; first row TINY Buy 950 at 0.00, then TINY Sell 5 and TINY Sell 0.001, also at 0.00; pointing at each price, or Exact values, shows the exact one (0.0000003906, 0.0000003909, 0.0000003909) |
+| 5 | 4191 | Choose Price | ↑; first row TINY Buy 950.00 at 0.00, then TINY Sell 5.00 and TINY Sell 0.00, also at 0.00; pointing at each quantity or price, or Exact values, shows the exact one |
 | 6 | 4191 | Choose Price again; then Quantity twice; then Symbol | BKNG Buy 2.75 at 3,547.55 first; Quantity ↑ (SOFI Sell 0.001 first) then ↓ (BRK.B Sell 4,880.499 first); Symbol ↑, AAPL first. Page 1 each time |
-| 7 | 4191 | Choose Price (↑); then Side Buy, Apply | "1–50 of 12,519 matching trades", "Page 1 of 251"; still sorted by price |
-| 8 | 4191 | Clear; Symbol `ms`, Side Sell, From 2025-07-01, To 2026-06-30, 100 a page, Apply; then Next to the end | "1–100 of 395 matching trades", "Page 1 of 4"; page 4 shows "301–395", Next disabled and the focus on Previous |
-| 9 | 4191 | Clear | every trade, Executed at ↓, page 1; the page size (100) is kept |
-| 10 | 4191 | Symbol `zzz`, Apply | "No trades match these filters.", no pager and no table; Clear restores the list |
-| 11 | 4191 | Positions (Trading) | 167 open positions, 25 in view, AAPL first and ZTS last; the header stays as the grid scrolls; the same whatever page, filter or sort the trade list shows |
-| 11a | 4191 | Positions & Trade Details: choose MS, then MSFT | MS: "301 trades", 13 pages of 25, only MS (a search for `ms` in the trade list matches 1,440); MSFT: "831 trades", 34 pages; Next and Price sort the details on the server |
-| 11b | 4191 | Narrow the window to 390 px, on Trading | the Positions grid scrolls sideways and up and down inside its box, each on its own; the page does not scroll sideways |
+| 7 | 4191 | Choose Price (↑); then Side Buy | "1–50 of 12,519 matching trades", "Page 1 of 251"; still sorted by price |
+| 8 | 4191 | Clear All Filters; Symbol `ms`, Side Sell, From 2025-07-01, To 2026-06-30, 100 a page; then Next to the end | "1–100 of 395 matching trades", "Page 1 of 4"; page 4 shows "301–395", Next disabled and the focus on Previous |
+| 9 | 4191 | Clear All Filters | every trade, Executed at ↓, page 1; the page size (100) is kept |
+| 10 | 4191 | Symbol `zzz` | "No trades match these filters.", no pager and no table; Clear All Filters restores the list |
+| 11 | 4191 | Positions (Trading) | 179 listed positions, 25 a page, AAPL first; Next reaches later pages and the last symbol; the same whatever page, filter or sort the trade list shows |
+| 11a | 4191 | Positions & Trade Details: choose MS, then MSFT | MS: "320 trades", 13 pages of 25, only MS (a search for `ms` in the trade list matches 1,450); MSFT: "841 trades", 34 pages; Next and Price sort the details on the server |
+| 11b | 4191 | Narrow the window to 390 px, on Trading | the Positions grid pages 25 at a time and scrolls sideways inside its box; the page does not scroll sideways |
 | 12 | 4191 | Narrow the window to a phone's width (390 px) | the pager wraps, the page never scrolls sideways; the table scrolls within its own box |
 | 13 | 4192 | Open the page | "1–50 of 120 trades", "Page 1 of 3" (more if you have booked already) |
 | 14 | 4192 | Book Buy 2.5 of a new symbol at 10.0000000001 | "Booked as Pending: …"; "It is on another page of the trade list.": trades without an execution time come after every executed one, newest first |
-| 15 | 4192 | Side Sell, Apply; book a Buy | "It is not in the trade list because it does not match the current filters." |
+| 15 | 4192 | Side Sell; book a Buy | "It is not in the trade list because it does not match the current filters." |
 | 16 | 4192 | With Side Sell applied, choose Symbol; book a Sell of `ZZ…` | "It matches the filters but is on another page of the trade list."; the filter and the sort stay as they were |
 | 17 | 4192 | Clear; Executed at ↑ (oldest first); the details button of the trade from row 14, **Execute** | one execution; the row shows Executed with the time you executed it; Positions list the symbol Long 2.5 at 10.00 at once, whatever the trade list shows |
 | 18 | 4192 | Book a Buy of 3 of a new symbol at 9.995 | it is listed in Positions as Flat (Executed net 0); in Trade History as Pending, Executed at "—"; its details button's dialog offers Execute, Keep Pending and Cancel trade |
-| 19 | 4192 | Its details button, by keyboard: Enter, Tab to the reason, type it, Enter twice | one cancellation; the row shows Cancelled; the symbol leaves Positions; the outcome names the cancellation record and Admin, and focus is back on the details button |
-| 20 | 4192 | Positions & Trade Details: choose a symbol, then History on one of its trades | its audit history, read only, every entry recorded by System |
+| 19 | 4192 | Its details button, by keyboard: Enter, Tab to the reason, type it, Enter, then Tab to Confirm cancellation and Enter | one cancellation; the row shows Cancelled; the symbol leaves Positions; the outcome names the cancellation record and Admin, and focus is back on the details button |
+| 20 | 4192 | Positions & Trade Details: choose a symbol, then Trade Details on one of its trades | its audit history, read only, every entry recorded by System |
 
-The values in rows 1 to 11a were read from the running benchmark applications of dataset version 2
-on 2026-11-13; rows 11, 11a and 11b are also checked automatically by `check:ui` on the same 25,000
-trades, and rows 17 to 20 on its own lifecycle dataset. The checklist as a whole is a manual check: run it yourself in a desktop browser.
+The values in rows 1 to 10 were read from the running benchmark applications of dataset version 2
+on 2026-11-13. Rows 11 and 11a follow dataset version 3. Rows 11, 11a and 11b
+are also checked automatically by `check:ui` on the same 25,000 logical trades, and rows 17 to 20
+on its own lifecycle dataset. The checklist as a whole is a manual check: run it yourself in a desktop browser.
 
 ## Build and test
 
@@ -1005,22 +1085,22 @@ trades, and rows 17 to 20 on its own lifecycle dataset. The checklist as a whole
 | `npm run lint` | ESLint over the whole repository |
 | `npm run typecheck` | Type-check the API and the frontend without emitting files |
 | `npm run build` | Build the API to `server/dist/` and the frontend to `client/dist/` |
-| `npm test` | Run every test once (1,909 API and tool tests, one of them Linux-only, and 457 frontend tests, on 2026-11-22) |
+| `npm test` | Run every test once (2,358 API and tool tests, one of them Linux-only, and 493 frontend tests, on 2026-12-20; 1,909 API and tool tests and 457 frontend tests on 2026-11-22) |
 | `npm test -w server` | API tests only |
 | `npm test -w client` | Frontend tests only |
-| `npm run verify` | Lint, typecheck, build and test, in that order |
-| `npm run check:fast` | Development feedback in about two minutes: static checks, schema, documentation and every application test; see [check:fast](#development-feedback-checkfast). Not acceptance |
+| `npm run verify` | Lint, typecheck, build and every test, in that order. Use before a commit or after a tooling change; see [Which verification command to run](#which-verification-command-to-run) |
+| `npm run check:fast` | Development feedback for a new task and the edit loop: static checks, schema, documentation, application tests, client tests and the quick tooling tests; see [check:fast](#development-feedback-checkfast). Leaves failure detection out. Not acceptance |
 | `npm run check:all` | Comprehensive acceptance: everything, including the reviewer workflow, browser checks, benchmarks and failure detection; see [check:all](#complete-verification-checkall) |
 | `npm run app:start` / `app:status` / `app:stop` | The built applications in the background; see [In the background](#in-the-background-appstart-appstop-appstatus) |
 | `npm run db:seed` / `db:clear` | Sample trades in a separate database; see [Sample data](#sample-data-dbseed-and-dbclear) |
 | `npm run perf:api` / `perf:api:sizes` | API benchmark on a seeded database; see [API performance](#api-performance-perfapi). Not part of `npm test` or `verify` |
 | `npm run perf:ui` / `perf:ui:sizes` | Browser benchmark in headless Chrome; see [Browser performance](#browser-performance-perfui). Not part of `npm test` or `verify` |
-| `npm run check:ui` | The page in a real headless browser, found as for `perf:ui`: 64 checks. The three tabs, the Positions grid (25 rows in view, sticky header, column resizing), layouts at 1280, 768 and 390 px, booking with exact decimals, money to 2 places with the exact value kept (booked, then executed); then Positions & Trade Details (choosing by pointer and keyboard, exact-symbol matching against MS, MSFT, MSTR and AMS, server paging and sorting, the Columns chooser, resizing after hiding columns, a late answer dropped, its layouts); then both Positions grids at the benchmark's scale (167 positions: 25 in view, first, middle and last by keyboard and wheel, sticky header, sideways and vertical scrolling apart at 390 px, the positions total in both grids at 1280, 768 and 390 px, Show all columns and Restore default columns by keyboard in all three grids, columns, resizing, choosing positions after scrolling, MSFT's 831 trades paged and sorted on the server); then the trade lifecycle (booking always Pending with no status or execution time, the actual position with a Flat Pending-only symbol, the Status column and filter, a Pending trade's dash for its execution time, Execute and Cancel only on Pending trades, executing by keyboard with focus on Keep Pending, Confirm pressed twice sending one request with no body, the Executed net and average cost changing, a 409 for a trade executed meanwhile, cancelling by keyboard with focus kept in the dialog and returned to its button, Confirm pressed twice sending one request with only the reason, a 409 for a trade cancelled meanwhile, choosing among a symbol's Pending trades in Trade Details, the audit timeline by User, Admin and System, a late audit answer dropped, both dialogs at 1280, 768 and 390 px); console errors. Uses four throwaway databases of its own (40 open positions; a master-detail set; the benchmark's 25,000 trades, generated afresh; a lifecycle set booked and cancelled through the lifecycle repository) and free ports; needs `npm run build`. `--out <folder>` for the screenshots |
+| `npm run check:ui` | The page in a real headless browser, found as for `perf:ui`: 72 checks. The three tabs, the Positions grid (25 rows in view, sticky header, column resizing and sorting on every data column including Direction), layouts at 1280, 768 and 390 px, booking with exact decimals, money to 2 places with the exact value kept (booked, then executed); then Positions & Trade Details (choosing by pointer and keyboard, with arrow keys selecting the row they land on, exact-symbol matching against MS, MSFT, MSTR and AMS, independent searches on Trading and this tab, server paging and sorting on every data column including Side, Status, Notional, Created at and Updated at from page 2, the Columns chooser, resizing after hiding columns, a late answer dropped, a search or Clear All Filters clearing a hidden selection, Copy Trade ID, automatic Trade History dates typed one digit at a time with the actual `/trades/page` requests counted, Trade History sorting on Side, Status, Notional, Created at and Updated at from page 2, Trade History column resizing from the keyboard then Reset column widths, its layouts including the helper text on a full row); then both Positions grids at the benchmark's scale (179 listed positions: 25 in view, first, middle and last by keyboard and wheel, sticky header, sideways and vertical scrolling apart at 390 px, the positions total in both grids at 1280, 768 and 390 px, Show all columns and Restore default columns by keyboard in all three grids, columns, resizing, choosing positions after scrolling, MSFT's trades paged and sorted on the server); then the trade lifecycle (booking always Pending with no status or execution time, the actual position with a Flat Pending-only symbol, the Status column, a Pending trade's dash for its execution time, Execute and Cancel only on Pending trades, confirmation before each action, executing by keyboard with focus on Keep Pending, Confirm pressed twice sending one request with no body, the Executed net and average cost changing, a 409 for a trade executed meanwhile, cancelling by keyboard with focus kept in the dialog and returned to its button, Confirm pressed twice sending one request with only the reason, a 409 for a trade cancelled meanwhile, choosing among a symbol's Pending trades in Trade Details, the audit timeline by User, Admin and System, a late audit answer dropped, both dialogs at 1280, 768 and 390 px); console errors. Uses four throwaway databases of its own (40 open positions; a master-detail set; the benchmark's 25,000 trades, generated afresh; a lifecycle set booked and cancelled through the lifecycle repository) and free ports; needs `npm run build`. `--out <folder>` for the screenshots |
 | `npm run db:check -w server` | The migrations folder is consistent (`drizzle-kit check`); schema drift is a test |
 | `npm run review:01` ... `review:07` | The reviewer workflow; see [Reviewer workflow](#reviewer-workflow-review01-to-review07) |
-| `npm run check:all` | Every verification in one run of its own: the reviewer workflow, failure detection and the documentation checks; `-- --quick` leaves out the benchmarks, `-- --verbose` prints everything. See [Complete verification](#complete-verification-checkall) |
+| `npm run check:all` | Every verification in one run of its own: the reviewer workflow, failure detection and the documentation checks; `-- --quick` leaves out the benchmarks, `-- --verbose` prints everything, `-- --deadline-scale <n>` multiplies the deadlines. See [Complete verification](#complete-verification-checkall) |
 | `npm run check:failures` | The failure-detection checks alone: each breaks one rule in a temporary copy of the server and expects a test to catch it |
-| `npm run check:docs` | The documentation checks alone: endpoints, contracts, commands, UI labels, business rules, links, test counts, benchmark provenance |
+| `npm run check:docs` | The documentation checks alone: endpoints, contracts, commands, UI labels, business rules, links, test counts, benchmark provenance, in README, setup, architecture, known issues and the roadmap |
 
 ```bash
 npm test -w server -- test/domain              # one folder
@@ -1049,7 +1129,7 @@ document at <http://localhost:5299/documentation/json>.
 | `GET /trades/page` | One page of the same list, with `totalCount` and `totalPages`; the frontend uses this. |
 | `POST /trades/{id}/cancellation` | Cancel a Pending trade with a `reason`, as Admin. Returns `201`, the cancelled trade and its cancellation record. |
 | `GET /trades/{id}/audit` | Read-only: the database's audit history of a trade, oldest first, a page at a time; `scope=trade` (its own row) or `scope=logical` (the original and its cancellation record). |
-| `GET /positions` | Every position, sorted by symbol: the Executed Net (the actual position) and the average cost of the Executed trades, with the Pending and Projected Net (sent for compatibility; the page shows neither). |
+| `GET /positions` | Every listed position, sorted by symbol: the Executed Net (the actual position) and the average cost of the Executed trades, with the Pending and Projected Net (sent for compatibility; the page shows neither). |
 
 A trade request has `symbol`, `side` (`Buy` or `Sell`, any case), `quantity` and `price`, and
 optionally `status`, which may only be `Pending` (any case; omitted or `null` is Pending too).
@@ -1062,7 +1142,7 @@ same names in a request are ignored. These actors are labels the server assigns 
 operation, not identities: the API has no authentication. A booking is refused when the projected
 position (Executed and Pending together, with it) would reach the position limit.
 
-**Executing a trade (M7).** `POST /trades/{id}/execution` takes no body (an empty JSON object is
+**Executing a trade.** `POST /trades/{id}/execution` takes no body (an empty JSON object is
 accepted; any member is refused with `400` and an `invalid-execution` problem naming it). In one
 `BEGIN IMMEDIATE` transaction the server reads its clock once the write lock is held, checks that
 the trade is Pending, checks the symbol's Executed position at every step with the trade at that
@@ -1074,7 +1154,7 @@ id, and `409` for a trade already Executed, a Cancelled trade or a cancellation 
 symbol; the trade stays Pending). Of simultaneous executions and cancellations of one trade,
 exactly one succeeds. The database audits the update like any other write.
 
-**Trade lifecycle in the API (M4, M7).** Every trade carries `status`, `createdBy`, `updatedBy`,
+**Trade lifecycle in the API.** Every trade carries `status`, `createdBy`, `updatedBy`,
 `originalTradeId`, `cancellationReason` and `cancellationTradeId`. The lists show each logical
 trade once: a cancelled trade appears as one `Cancelled` entry, with the reason and the id of its
 cancellation record, and the cancellation record itself is never listed. `status=Pending`,
@@ -1092,17 +1172,18 @@ enhancement; the page does not show them. `GET /trades/{id}/audit` lists `auditA
 of every column of the physical row at each write: `scope=trade` (the default) for that one row,
 `scope=logical` for the original and its cancellation record together, whichever id is given. No
 endpoint writes, changes or removes an audit entry. The page uses all of it: Pending-only
-bookings, execution (M7), the Status column and filter, cancellation with a reason, the actual
-position, and the logical audit history in Trade Details. It never sends `status`, `executedAt`,
+bookings, execution, the Status column, cancellation with a reason, the actual
+position, and the logical audit history in Trade Details. Trade History shows a Status column and
+can sort by Status; it has no Status filter. The API's `status` query parameter remains, and
+**Cancel a Pending trade in …** uses it. The page never sends `status`, `executedAt`,
 `createdBy`, `updatedBy` or `auditBy`.
 
 `GET /trades` takes optional query parameters, combined with AND: `symbol` (case-insensitive,
 matches anywhere in the symbol), `symbolMatch` (`contains`, the default, or `exact`: the whole
 symbol, so `symbol=ms&symbolMatch=exact` lists MS but not MSFT or MSTR; Trade Details' **Cancel a
 Pending trade in …** and the Trade Details grid use it),
-`side` (`Buy` or `Sell`), `executedFrom` and `executedTo`
-(inclusive, RFC 3339 with `Z` or an offset; write `+` as `%2B`), `sortBy` (`executedAt`,
-`symbol`, `quantity` or `price`) and `sortDirection` (`asc` or `desc`). Without them the list is
+`side` (`Buy` or `Sell`), `status` (`Pending`, `Executed` or `Cancelled`, any case), `executedFrom` and `executedTo`
+(inclusive, RFC 3339 with `Z` or an offset; write `+` as `%2B`), `sortBy` (`executedAt`, `symbol`, `quantity`, `price`, `side`, `status`, `notional`, `createdAt`, `updatedAt`, `bookingSequence` or `id`) and `sortDirection` (`asc` or `desc`). Without them the list is
 unchanged. Invalid values are answered with `400` and an `invalid-query` problem.
 [docs/architecture.md](docs/architecture.md#api-contract) has the details.
 
@@ -1210,10 +1291,10 @@ Drizzle repository implements an interface the application defines.
 | API | `server/src/api/` | Routes, request and response schemas, lossless JSON, problem details, OpenAPI |
 | Infrastructure | `server/src/infrastructure/` | Drizzle schema, migrations, the repository, the system clock, the id generator |
 | Composition | `server/src/main.ts`, `server/src/server.ts` | Builds everything and passes dependencies in explicitly, without a dependency-injection framework |
-| Frontend | `client/src/` | Vue components (three tabs), two Pinia stores (the trade list and positions; the chosen position's trades), a typed HTTP client |
+| Frontend | `client/src/` | Vue components (three tabs), Pinia stores (the trade list and positions; the chosen position's trades; Trade Details; Execute; Cancel), a typed HTTP client |
 
-ESLint rules and a test both fail if a layer imports something it must not. Creating a trade
-checks the symbol's position and inserts the trade in one SQLite transaction. Listing filters,
+ESLint rules and a test both fail if a layer imports something it must not. Booking a trade
+checks the symbol's projected position and inserts the Pending trade in one SQLite transaction. Listing filters,
 sorts, counts and pages in SQLite: quantities and prices sort by two generated text columns whose
 order is their exact value (added by the second migration, with their indexes), and a page and its
 count are read in one transaction. `compareTrades` in the domain stays the reference order the SQL
@@ -1230,21 +1311,58 @@ boundary, error handling and the test strategy.
 ## Performance
 
 Measured with `review:06` on the 25,000-trade benchmark, dataset version 2 (181 symbols, 167 open
-positions), on one Windows 11 machine (8 logical cores, Node.js 22.23.1, headless Chrome 157),
-with the API and frontend on the same machine and requests sent one at a time, on 2026-11-13.
-Absolute times will differ elsewhere; each run saves its full results in `.run/review/perf/`.
+positions), on one Windows 11 machine (8 logical cores), with the API and frontend on the same
+machine and requests sent one at a time. Absolute times will differ elsewhere; each run saves its
+full results in `.run/review/perf/`.
 
-**Latest measurement, and the code it measured.** `npm run check:all` on 2026-11-22 (run
+**Latest measurement, and the code it measured.** `npm run check:all` on 2026-12-20 (run
+`20261220T020616.163Z-2e91f7`), on Node.js 22.23.5, the same machine and dataset, with Chrome
+158, measured application source fingerprint `0a978a420318`: M5 UI Usability, including every
+Trade History and Trade Details data column as a server sort and in-memory Notional, on the
+Node.js `>=22.13.0 <23` runtime range (the files under `server/src`, `server/drizzle`,
+`client/src` and `client/index.html`; `check:all` prints it, and `check:docs` compares it with
+the current source). Later source changes after that run leave `check:docs` with a WARN until
+the figures are measured again. The earlier same-day run `20261220T004857.538Z-d7c9b6` (fingerprint
+`687bd61503fd`) measured the same M5 sorts before that range change. The earlier M6 Phase 2 run,
+`20261122T011915.335Z-3961c7` (fingerprint `4a159f775198`), the M7 run,
+`20261122T001837.885Z-cd5afd` (fingerprint `24b593719c51`), and the earlier M5 run,
+`20261121T132704.604Z-f85d41` (fingerprint `6ade3fad4de8`), are kept beside it. Those earlier
+M6 and M5 runs measured 47 page scenarios and 14 `GET /trades` scenarios; this run measures 89
+and 28.
+
+| Measure (medians, 2026-12-20 run `…2e91f7`) | Figure |
+| --- | ---: |
+| `GET /trades/page`, 89 scenarios | 2.4–889.2 ms |
+| Page of 50, newest first, first, middle or last | 3.0–7.5 ms |
+| Middle page of 50 by symbol, quantity or price | 3.9–10.5 ms |
+| Page of 50, symbol search "ms", first | 20.5 ms |
+| Page of 50 by Notional, first, middle or last, either direction | 813.6–889.2 ms |
+| `GET /trades`, 28 scenarios | 24.4–1592.9 ms |
+| `GET /trades`, every trade, default order | 932.3 ms |
+| `GET /trades`, sorted by Notional, ascending or descending | 1450 / 1593 ms |
+| `GET /positions` | 437.4 ms |
+| First page load | 978.3 ms |
+| Each later action, other than Search "ms" | 41.9–93.5 ms |
+| Search "ms" (includes the 300 ms symbol pause) | 381.9 ms |
+| Typing "MSFT" in Symbol, a page shown | 31.5 ms |
+
+Notional is quantity × price and is not a stored column, so those sorts read every matching trade
+and sort them in memory. No migration was added. Unfiltered SQL pages remain a few milliseconds;
+pages sorted by Side, Status, Created at, Updated at or id are slower (a middle page of 50 by
+Side descending 286 ms, by Status descending 208 ms, by Created at descending 234 ms, by
+Updated at descending 221 ms, by id ascending 96 ms). `GET /trades` sorted by Updated at took
+1316 ms ascending and 1031 ms descending.
+
+**Earlier measurement, 2026-11-22.** `npm run check:all` on 2026-11-22 (run
 `20261122T011915.335Z-3961c7`), on Node.js 22.21.0, the same machine and dataset, with Chrome 157,
 measured application source fingerprint `4a159f775198`: M6 Phase 2, the Positions grids without the
 deferred Pending and Projected net, on M7's Pending-first booking and execution and the M4 API with
-its indexes (the files under `server/src`, `server/drizzle`, `client/src` and `client/index.html`;
-`check:all` prints it, and `check:docs` compares it with the current source). Neither M7 nor M6
-Phase 2 changes a query, index or migration that the benchmarks read; their columns are within the
-variation between runs. The M7 run, `20261122T001837.885Z-cd5afd` (fingerprint `24b593719c51`), and
-the M5 run, `20261121T132704.604Z-f85d41` (fingerprint `6ade3fad4de8`), are kept beside it:
+its indexes. Neither M7 nor M6 Phase 2 changes a query, index or migration that the benchmarks read;
+their columns are within the variation between runs. The M7 run, `20261122T001837.885Z-cd5afd`
+(fingerprint `24b593719c51`), and the earlier M5 run, `20261121T132704.604Z-f85d41`
+(fingerprint `6ade3fad4de8`), are kept beside it:
 
-| Measure (medians) | Before M3 (run `…205025…`) | M3 with its fix (run `…225357…`) | M4 (run `…025603…`) | M5, logical indexes (run `…132704…`) | M7 (run `…001837…`) | M6 Phase 2 (this run) |
+| Measure (medians) | Before M3 (run `…205025…`) | M3 with its fix (run `…225357…`) | M4 (run `…025603…`) | M5, logical indexes (run `…132704…`) | M7 (run `…001837…`) | M6 Phase 2 (`…3961c7`) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `GET /trades/page`, 47 scenarios | 0.61–37 ms (median 1.9) | 1.1–38 ms (median 2.9) | 3.0–51 ms (median 10.5) | 1.1–40 ms (median 3.6) | 2.0–44 ms (median 3.4) | 1.6–43 ms (median 3.3) |
 | Page of 50, newest first, first or middle | 1.9 ms | 3.1–3.3 ms | 9.8–13.6 ms | 2.5–2.9 ms | 3.7–3.8 ms | 3.4–3.6 ms |
@@ -1296,7 +1414,7 @@ load 0.64 s. Earlier the same day, before the trade lifecycle's domain functions
 `35ea4f1a6b6f`, run `20261120T195642.577Z-bf3c9c`):
 `GET /trades/page` 0.8–36 ms, `GET /positions` 0.37 s, first page load 0.61 s. Before that, on
 source that differed only in the Node.js version constant (fingerprint `4c8b475443c9`), Node.js
-22.23.1 (no longer supported) and 22.21.0 each ran once: `GET /trades/page` 0.5–59 and 0.6–37 ms,
+22.23.1 (then not one of the two verified runtimes) and 22.21.0 each ran once: `GET /trades/page` 0.5–59 and 0.6–37 ms,
 `GET /positions` 0.58 and 0.37 s, first page load 0.99 and 0.75 s (runs
 `20261120T190954.276Z-c1b828` and `20261120T192639.308Z-bf0f0e`). The detailed
 figures that follow were measured on 2026-11-13; that run recorded no source fingerprint, so they
@@ -1378,10 +1496,18 @@ The same npm commands work on Windows, Linux (WSL included) and macOS: paths are
 `node:path`, process handling has a branch for each platform, and the browser is found by the
 same search everywhere ([Finding a browser](#finding-a-browser)). What has actually been run:
 
-- **Windows 11 x64**, Chrome 157, on Node.js 22.21.0 (npm 10.9.4, SQLite 3.50.4), the supported
-  version, most recently on 2026-11-22: `npm ci`, then `npm run check:all` (the seven reviewer
-  steps with `check:ui`, `db:check` and both benchmarks, the failure-detection checks and the
-  documentation checks), run `20261122T020547.013Z-5fa17b` on 2026-11-22 (after `check:fast` was added): every check passed,
+- **Windows 11 x64**, Chrome 158, on Node.js 22.23.5 (npm 10.9.9, SQLite 3.54.1), most recently
+  on 2026-12-20: `npm run check:all` (the seven reviewer steps with `check:ui`, `db:check` and both
+  benchmarks, the failure-detection checks and the documentation checks), run
+  `20261220T020616.163Z-2e91f7`: every check passed, 2,358 API and tool tests (2,357 passed, 1
+  Linux-only test skipped) and 493 frontend tests, 71 of 71 UI checks, 56 functional checks and
+  37 of 37 failure-detection checks (31 server, 6 client). `npm run verify` passed on the same
+  runtime the same day, with the same test counts. Earlier the same day, before Node.js
+  `>=22.13.0 <23` became the supported range, `npm run check:all` run
+  `20261220T004857.538Z-d7c9b6` passed on fingerprint `687bd61503fd` with 2,356 API and tool
+  tests; `npm run verify` had also passed on Node.js 22.21.0 then. Earlier, on
+  2026-11-22, Node.js 22.21.0, Chrome 157: `npm ci`, then `npm run check:all`, run
+  `20261122T020547.013Z-5fa17b` (after `check:fast` was added): every check passed,
   1,909 API and tool tests (1,908 passed, 1 Linux-only test skipped) and 441 frontend tests, 65 of
   65 UI checks, 56 functional checks and 37 of 37 failure-detection checks (31 server, 6 client); `npm ci` printed the
   six expected engine warnings ([Node.js versions](#nodejs-versions)). Earlier the same day, when 22.23.1 was
@@ -1396,7 +1522,7 @@ same search everywhere ([Finding a browser](#finding-a-browser)). What has actua
   `DevToolsActivePort` file, while another test run was using the machine; it passed in the next
   run, which is too few to call the suite free of intermittent failures. The reviewer
   workflow is run in the environment being developed in, which is Windows.
-- **Linux under WSL 2** (Debian 11, Node.js 22.23.1, a version no longer supported, Chrome for Testing 156 in `~/.local`): the
+- **Linux under WSL 2** (Debian 11, Node.js 22.23.1, a supported 22.x release that is not one of the two verified runtimes, Chrome for Testing 156 in `~/.local`): the
   real-browser checks ran there, found without `CHROME_PATH` (44 of 44 on 2026-11-13, before the
   final screenshot changes and the eighteen checks added since), as did the browser search itself, the process probe (`/proc`), the
   background process manager with a stand-in application, and reviewer setup and seeding. The full
@@ -1413,9 +1539,15 @@ same search everywhere ([Finding a browser](#finding-a-browser)). What has actua
 
 - Fully run on Windows 11 x64 only; see [Platform support](#platform-support) for what ran under
   WSL and what was only simulated.
-- Node.js 22.21.0 only (npm 10.9.4, SQLite 3.50.4), verified on Windows; every other version
-  fails `review:01`. Six development-only packages run outside the Node.js range they declare,
-  and `npm ci` warns about each; see [Node.js versions](#nodejs-versions).
+- Node.js `>=22.13.0 <23` is supported. Node.js 22.21.0 (npm 10.9.4, SQLite 3.50.4) and 22.23.5
+  (npm 10.9.9, SQLite 3.54.1) are the versions verified on Windows; every version outside the
+  supported range is refused by `review:01`, startup and the npm commands. Six development-only
+  packages run outside the Node.js range they declare on a supported release below 22.22.2, and
+  `npm ci` warns about each; see [Node.js versions](#nodejs-versions).
+- Sorting Trade History or Trade Details by **Notional** reads every matching trade and sorts
+  them in memory, because notional is quantity × price and is not a stored column. No migration
+  was added for this. On 25,000 trades in run `20261220T020616.163Z-2e91f7`, a Notional page
+  took 814–889 ms and `GET /trades` sorted by Notional 1450 / 1593 ms.
 - Trades cannot be amended or deleted; a Pending trade is executed or cancelled, and Executed and
   Cancelled are final. A booking cannot give an execution time: the server sets it on execution,
   so a trade cannot be recorded as executed at an earlier time (trades booked Executed before M7
@@ -1439,14 +1571,16 @@ same search everywhere ([Finding a browser](#finding-a-browser)). What has actua
 - Realised profit and loss is not calculated.
 - The API listens on `localhost` by default.
 - The frontend tests use jsdom; layout, scrolling and real input are checked in a real browser
-  by `check:ui` (64 checks), which runs in `review:05` but not in `npm test` or `verify`.
-- `GET /trades` still returns every matching trade in one response (10 MB with the lifecycle
-  fields and up to about 0.8 s for 25,000), for clients that need the whole list; the frontend uses
+  by `check:ui` (72 checks), which runs in `review:05` but not in `npm test` or `verify`.
+- `GET /trades` still returns every matching logical trade in one response (10 MB with the lifecycle
+  fields and up to 1593 ms for 25,000 in run `20261220T020616.163Z-2e91f7`, default order
+  932 ms), for clients that need the whole list; the frontend uses
   `GET /trades/page`.
 - **Filtered counts are not faster.** The four logical-trade indexes restored unfiltered pages
   and counts (M4's regression), but a page filtered by a symbol search or side still reads each
-  candidate row to count it (SQLite does not treat `is null` as covered), so those pages are as
-  they were in M4, up to about 40 ms at 25,000 trades. The indexes add about 4% to an Executed
+  candidate row to count it (SQLite does not treat `is null` as covered). In run
+  `20261220T020616.163Z-2e91f7`, a middle page of side Buy by quantity took 103.2 ms and a middle
+  page of "ms" by price 29.3 ms at 25,000 trades. The indexes add about 4% to an Executed
   booking and 14% to a Pending one; see [Performance](#performance).
 - **Unexpected errors outside `check:all` (fixed in `check:all` in M6).** During M5 the UI
   benchmark's connection to Chrome closed with a request nothing awaited (runs
@@ -1456,11 +1590,10 @@ same search everywhere ([Finding a browser](#finding-a-browser)). What has actua
   four reviewer applications left running (they were stopped by their tokens; both runs' folders are
   kept). `check:all` now records such an error as a failure and goes on to the clean-up and the
   summary, and a worker ended by an uncaught exception is cleaned up and reported by the supervisor
-  (see [Complete verification](#complete-verification-checkall)). The individual commands
-  (`npm run review:06`, `perf:ui` and the others) do not: run alone, they still end at an error
-  nothing caught, without their summary (their applications are then stopped with `review:07`).
-  `perf-ui.ts` itself still rejects requests outstanding when Chrome's connection closes, whether or
-  not anything awaits them.
+  (see [Complete verification](#complete-verification-checkall)). An individual command
+  (`npm run review:06`, `perf:ui` and the others) that meets an unhandled rejection prints the
+  error and `RESULT: FAILED (exit code 1)`. Reviewer applications it started are then stopped
+  with `review:07`.
 - Every verification failure since `check:all` existed, with its cause and resolution, and the
   verification tooling's open issues are in [Known issues](docs/known-issues.md).
 - **`check:all` stops only the applications it recorded.** When the worker does not complete, the
@@ -1480,11 +1613,9 @@ same search everywhere ([Finding a browser](#finding-a-browser)). What has actua
   removed by hand once nothing uses them.
 - **Ctrl+C and SIGTERM are tested through a stand-in signal source**, not a real console: Windows
   cannot send Ctrl+C to one process, and the tests' own process must not receive it.
-- **Step deadlines are fixed.** A machine where `review:05` or `review:06` takes over 45 minutes,
-  about nine and fifteen times what they take on the reviewer's, would fail at the deadline; the
-  deadlines are `STEP_DEADLINES_MS` in `server/scripts/check-all.ts`, the other phases' limits
-  `PHASE_LIMITS_MS`, and the supervisor's grace `GRACE_MS` (five minutes), with no option to
-  change them.
+- **Step deadlines have defaults.** A machine where `review:05` or `review:06` takes over 45 minutes,
+  about nine and fifteen times what they take on the reviewer's, fails at the default deadline.
+  `--deadline-scale <n>` multiplies `STEP_DEADLINES_MS`, `PHASE_LIMITS_MS` and `GRACE_MS`.
 - The symbol search (a substring match) cannot use an index. A page deep in a filtered list
   sorted by another column takes longest, about 12–51 ms at 25,000 trades (see
   [Performance](#performance)), and grows with the number of matching trades.
@@ -1494,23 +1625,24 @@ same search everywhere ([Finding a browser](#finding-a-browser)). What has actua
   [Performance](#performance) for the breakdown and the options.
 - Search, filter, sort and page settings, the chosen position, column widths, hidden columns and
   the Exact values setting are kept while you change tab, but not when the page is reloaded.
-- The Trade History table has no column resizing or Columns control; the Positions grids and the
-  Trade Details do.
+- The Trade History table has no Columns control; the Positions grids and the Trade Details do.
+  History columns can still be resized, with **Reset column widths**.
 - At 1280 px, side by side, the Trade Details' seven default columns on the benchmark (Actions,
-  with its Edit and History icons, first, then Executed at, Side and Status) need more than their panel (the
+  with Trade Details and Copy Trade ID, first, then Executed at, Side and Status) need more than their panel (the
   full timestamp alone takes about 260 px), so Quantity, Price and Notional are reached by
-  scrolling the grid sideways; at 768 px the Trading tab's Positions grid, with its six columns,
+  scrolling the grid sideways; at 768 px the Trading tab's Positions grid, with its four columns,
   also scrolls sideways inside its box for the last one (the page itself never does). Trade
-  History scrolls sideways at 1280 px for Created at and Updated at; the details button (first)
+  History scrolls sideways at 1280 px for Created at and Updated at; Trade Details (first)
   and Status are always in view; long values (a 21-digit quantity, a 32-character
   symbol) do the same in the master. Exact values shown beside rounded ones make money columns
   wider. The page itself never scrolls sideways.
 - In table cells the exact value of a rounded figure is a tooltip, screen-reader text, or (with
   Exact values) visible text; tooltips alone do not appear on keyboard focus.
-- About 10,000 DOM nodes with the benchmark's 167 positions, because both Positions grids render
-  every position (no virtual scrolling).
-- From and To dates are turned into instants in the browser's time zone when Apply is pressed;
-  a reload or a later booking reuses those instants.
+- About 10,000 DOM nodes with the benchmark's 179 listed positions, because the Positions & Trade
+  Details master grid renders every matching position (no virtual scrolling). Trading pages 25,
+  50 or 100 at a time.
+- From and To dates are turned into instants in the browser's time zone when a complete date is
+  applied; a reload or a later booking reuses those instants.
 - Building the frontend needs the native Vite packages (rolldown and lightningcss) for your
   platform; `npm ci` installs them from the npm registry.
 - The benchmarks ran in full on Windows 11 only. Under WSL the process probe, the `/proc` memory
@@ -1581,5 +1713,5 @@ published, with the same lockfile), all from two packages:
   policies, persistence, API contract, testing
 - [Known issues](docs/known-issues.md): open issues and every verification failure with its
   resolution
-- [Roadmap](docs/roadmap.md): the product roadmap, M1 to M4 delivered and M5 to M20 planned (none
-  of them authorized or implemented yet)
+- [Roadmap](docs/roadmap.md): the product roadmap, M1 to M5 delivered (M5 on 2026-12-20 after
+  recorded `verify` and `check:all`; later source changes are not covered by that run), and M6 to M20 planned

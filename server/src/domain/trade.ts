@@ -8,7 +8,8 @@ export const TRADE_SIDES = ['Buy', 'Sell'] as const
 export type TradeSide = (typeof TRADE_SIDES)[number]
 
 /**
- * A booked trade. Immutable: amendments are out of scope, so `updatedAt` equals `createdAt`.
+ * A booked trade. Amendments are out of scope: quantity, price and side never change. `updatedAt`
+ * is the booking time until the trade is executed or cancelled, then that later time.
  */
 export interface Trade {
   readonly id: string
@@ -20,11 +21,11 @@ export interface Trade {
   /** Greater than zero; the side gives the direction. */
   readonly quantity: Dec
   readonly price: Dec
-  /** When the trade was executed: supplied by the client, or the server clock when omitted. */
+  /** When the trade was executed. Always present: this type is an Executed trade. Bookings are Pending; the server sets this time when the trade is executed. */
   readonly executedAt: UtcTimestamp
   /** When the application recorded the trade. Always the server clock. */
   readonly createdAt: UtcTimestamp
-  /** When the stored record last changed. Always the server clock; never used for ordering. */
+  /** When the stored record last changed. Always the server clock. GET /trades can sort by it. */
   readonly updatedAt: UtcTimestamp
 }
 

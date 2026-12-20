@@ -92,6 +92,30 @@ const handle = (panel: VueWrapper, label: string): DOMWrapper<Element> => panel.
 const headerWidths = (panel: VueWrapper): string[] => panel.findAll('thead th').map((cell) => (cell.element as HTMLElement).style.width)
 
 describe('positions grid', () => {
+  it('sorts Direction, Executed net and Average cost in both directions, by the stored values', async () => {
+    const { panel } = await showPositions(4)
+    const symbols = (): string[] => panel.findAll('tbody th').map((cell) => cell.text())
+    const sort = async (label: string): Promise<void> => {
+      await panel.findAll('thead .sort-button').find((button) => button.text().includes(label))?.trigger('click')
+    }
+
+    expect(symbols()).toEqual(['P001', 'P002', 'P003', 'P004'])
+    await sort('Direction')
+    expect(panel.find('thead th.column-direction').attributes('aria-sort')).toBe('ascending')
+    expect(symbols()).toEqual(['P001', 'P003', 'P002', 'P004'])
+    await sort('Direction')
+    // Ties keep A-to-Z symbol order in both directions.
+    expect(symbols()).toEqual(['P002', 'P004', 'P001', 'P003'])
+    await sort('Executed net')
+    expect(symbols()).toEqual(['P004', 'P002', 'P001', 'P003'])
+    await sort('Executed net')
+    expect(symbols()).toEqual(['P003', 'P001', 'P002', 'P004'])
+    await sort('Average cost')
+    expect(symbols()).toEqual(['P001', 'P002', 'P003', 'P004'])
+    await sort('Average cost')
+    expect(symbols()).toEqual(['P004', 'P003', 'P002', 'P001'])
+  })
+
   it('lists every position in the table, in a focusable box that scrolls, saying 25 are shown at a time', async () => {
     const { panel } = await showPositions(40)
 
@@ -110,11 +134,34 @@ describe('positions grid', () => {
     expect(panel.find('#positions-resize-help').text()).not.toContain('Showing 25')
   })
 
-  it('keeps every quantity exact, shows average costs to 2 places, and keeps the exact cost as its title and for screen readers', async () => {
+  it('pages the Trading grid: 25 positions a page, Previous and Next, and 50 a page on request', async () => {
+    fakeApi({ 'GET /positions': json(positionsJson(40)) })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    wrapper = mount(PositionsPanel, { props: { paged: true }, global: { plugins: [pinia] }, attachTo: document.body })
+    await useBlotterStore().loadPositions()
+    await flushPromises()
+
+    expect(wrapper.findAll('tbody tr')).toHaveLength(25)
+    expect(wrapper.findAll('tbody th').map((cell) => cell.text()).at(0)).toBe('P001')
+    expect(wrapper.find('nav.pager .pager-range').text()).toBe('1–25 of 40 positions')
+    expect(wrapper.find('#positions-resize-help').text()).toContain('Previous and Next move a page of positions')
+
+    await wrapper.findAll('.pager button').find((button) => button.text().startsWith('Next'))?.trigger('click')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(15)
+    expect(wrapper.findAll('tbody th').map((cell) => cell.text()).at(0)).toBe('P026')
+    expect(wrapper.find('.pager-position').text()).toBe('Page 2 of 2')
+
+    await wrapper.find('#positions-page-size').setValue('50')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(40)
+    expect(wrapper.find('nav.pager .pager-range').text()).toBe('1–40 of 40 positions')
+  })
+
+  it('shows quantities and average costs to 2 places, and keeps the exact cost as its title and for screen readers', async () => {
     const { panel } = await showPositions(2)
     expect(panel.findAll('tbody tr').map((row) => row.findAll('th, td').map((cell) => cell.text()))).toEqual([
-      ['P001', 'Long', '10', '1.67, exactly 1.6666666666666666666666666666666666666666666666667'],
-      ['P002', 'Short', '-20', '2.25'],
+      ['P001', 'Long', '10.00', '1.67, exactly 1.6666666666666666666666666666666666666666666666667'],
+      ['P002', 'Short', '-20.00', '2.25'],
     ])
     expect(panel.find('td.average-cost .money').attributes('title')).toBe('Exactly 1.6666666666666666666666666666666666666666666666667')
     expect(panel.find('td.average-cost .visually-hidden').text()).toBe(', exactly 1.6666666666666666666666666666666666666666666666667')

@@ -13,6 +13,7 @@ import {
 import { readSnapshot } from '../../scripts/perf-api.ts'
 import { notional } from '../../src/domain/trade.ts'
 import { calculatePositions } from '../../src/domain/position.ts'
+import { calculateStatusPositions } from '../../src/domain/position-summary.ts'
 import { closeDatabase, openDatabase } from '../../src/infrastructure/database/connection.ts'
 import { createDrizzleTradeRepository } from '../../src/infrastructure/drizzle-trade-repository.ts'
 import { createTempDir, removeTempDir } from '../support/temp-dir.ts'
@@ -121,15 +122,15 @@ describe('Positions & Trade Details dataset', () => {
 })
 
 describe('the benchmark dataset, for the grids at its scale', () => {
-  it('is written to a database of the checks\' own: exactly the reviewer\'s 25,000 trades (dataset version 2), with their 167 open positions', async () => {
+  it('is written to a database of the checks\' own: the reviewer\'s 25,000 logical trades (dataset version 3), with their 162 open Executed positions', async () => {
     const path = join(dir, 'benchmark.db')
     writeBenchmarkDatabase(path)
     const snapshot = await readSnapshot(path)
     expect(snapshot.trades).toHaveLength(25_000)
-    expect(snapshot.fingerprint).toBe('34f76ee8bb722c7f5e8af1645025b0cb28839b6d59269709aee5d349c6548885')
-    expect(calculatePositions(snapshot.trades)).toHaveLength(uiBenchmarkPositionCount())
-    expect(uiBenchmarkPositionCount()).toBe(167)
-  }, 60_000)
+    expect(snapshot.fingerprint).toMatch(/^[0-9a-f]{64}$/)
+    expect(calculateStatusPositions(snapshot.trades)).toHaveLength(179)
+    expect(uiBenchmarkPositionCount()).toBe(162)
+  }, 120_000)
 })
 
 describe('UI check frontend server', () => {

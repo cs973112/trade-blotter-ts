@@ -22,6 +22,7 @@ import {
   startApps,
   StartError,
   statePath,
+  statusOfListedProcess,
   stopApps,
   writeState,
   type AppLaunch,
@@ -118,6 +119,26 @@ const record = (pid: number, overrides: Partial<AppState['apps'][number]> = {}):
 
 const stateWith = (apps: AppState['apps']): AppState => ({
   version: 1, startedAt: '2026-11-04T12:00:00.000Z', phase: 'ready', databasePath: DATABASE(), apps,
+})
+
+describe('scripts: recorded process status', () => {
+  const token = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  const node = process.platform === 'win32' ? 'node.exe' : 'node'
+
+  it('is running only while the listed command line holds the token', () => {
+    expect(statusOfListedProcess(token, { name: node, commandLine: `node --title=trade-blotter-api-${token}` }, true, node)).toBe('running')
+    expect(statusOfListedProcess(token, { name: node, commandLine: 'node other.js' }, true, node)).toBe('reused')
+  })
+
+  it('treats another program as a reused id even when its command line cannot be read', () => {
+    expect(statusOfListedProcess(token, { name: process.platform === 'win32' ? 'svchost.exe' : 'svchost' }, true, node)).toBe('reused')
+  })
+
+  it('leaves a Node.js process unverified when its command line cannot be read, and stopped when nothing holds the id', () => {
+    expect(statusOfListedProcess(token, { name: node }, true, node)).toBe('unverified')
+    expect(statusOfListedProcess(token, undefined, true, node)).toBe('unverified')
+    expect(statusOfListedProcess(token, { name: node, commandLine: `node --title=${token}` }, false, node)).toBe('stopped')
+  })
 })
 
 describe('scripts: starting in the background', () => {

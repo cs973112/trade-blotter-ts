@@ -3,10 +3,14 @@
 How to install, configure, verify and run Trade Blotter from a clone of the repository. The
 [README](../README.md) has the short version.
 
-- **Supported environment:** Node.js 22.21.0 exactly, with npm 10.9.4 and SQLite 3.50.4.
-- **Verified:** on Windows 11 x64 with Node.js 22.21.0: `npm ci` and `npm run check:all` on
-  2026-11-20 (see [Platform limitations](#platform-limitations)). Most other commands here were
-  first run with Node.js 22.23.1 by 2026-11-13; 22.23.1 was supported until 2026-11-20 and is not now.
+- **Supported environment:** Node.js `>=22.13.0 <23`, verified on 22.21.0 and 22.23.5, with npm 10.9.4 / 10.9.9 and SQLite 3.50.4 / 3.54.1.
+- **Verified:** on Windows 11 x64 with Node.js 22.23.5: `npm run verify` and `npm run check:all`
+  on 2026-12-20 (run `20261220T020616.163Z-2e91f7`; see
+  [Platform limitations](#platform-limitations)). Earlier the same day, `npm run verify` on
+  Node.js 22.21.0 passed on the source before the supported range became `>=22.13.0 <23`.
+  Earlier still: `npm ci` and `npm run check:all` with Node.js 22.21.0 on 2026-11-20. Most other
+  commands here were first run with Node.js 22.23.1 by 2026-11-13; 22.23.1 is a supported 22.x
+  release and is not one of the two verified runtimes.
 - **Partly run under WSL Linux, not on macOS or in a Linux sandbox:** see
   [Platform limitations](#platform-limitations).
 
@@ -31,23 +35,24 @@ step says otherwise. Any location on disk works.
 
 | Requirement | Detail |
 | --- | --- |
-| Node.js 22.21.0 | `engines` is `22.21.0` everywhere and `.nvmrc` holds 22.21.0. It is the only supported and verified version: `review:01` fails on any other. See [Node.js versions](../README.md#nodejs-versions). |
-| npm 10.9.4 | The npm bundled with Node.js 22.21.0. |
+| Node.js `>=22.13.0 <23` | `engines` is `>=22.13.0 <23` everywhere and `.nvmrc` holds 22.21.0. Startup, the npm commands and `review:01` apply that range and the feature check. The verified runtimes are 22.21.0 and 22.23.5. See [Node.js versions](../README.md#nodejs-versions). |
+| npm 10.9.4 or 10.9.9 | Recorded with the verified Node.js 22.21.0 or 22.23.5. Other npm versions are not a fail gate. |
 | Git | To clone the repository. |
 | Network access to the npm registry | `npm ci` downloads 300 packages, or see [Installing without internet access](#installing-without-internet-access). |
 | A writable temp folder | The tests create temporary databases in the operating system's temp folder. |
 | A web browser | To use the frontend. `npm run check:ui` and reviewer steps 05 and 06 also need a Chromium-based browser (Chrome, Edge or Chromium, or Chrome for Testing); it is found automatically, see [Finding a browser](../README.md#finding-a-browser). `npm test` and `verify` start none. |
 | Compiler, Python, Docker, a database server | Not needed. SQLite is built into Node.js (`node:sqlite`). |
 
-Install Node.js 22.21.0 exactly; installers that pick "the latest LTS" give another version.
+Install a Node.js 22 release from 22.13.0 up to, but not including, 23. Prefer 22.21.0 or 22.23.5, the verified runtimes; installers that pick "the latest LTS" can give Node.js 24.
 
-- **Windows:** the `.msi` from <https://nodejs.org/dist/v22.21.0/>, or
-  [nvm-windows](https://github.com/coreybutler/nvm-windows): `nvm install 22.21.0`, then
-  `nvm use 22.21.0`. Open a new terminal afterwards. To keep an existing installation (another
+- **Windows:** the `.msi` from <https://nodejs.org/dist/v22.21.0/> or
+  <https://nodejs.org/dist/v22.23.5/>, or
+  [nvm-windows](https://github.com/coreybutler/nvm-windows): `nvm install 22.21.0` or
+  `nvm install 22.23.5`, then `nvm use` that version. Open a new terminal afterwards. To keep an existing installation (another
   Node.js, the registry and the user and system `PATH` untouched), unpack the official
-  `node-v22.21.0-win-x64.zip` (checked against `SHASUMS256.txt`) into a folder of your own and put
+  `node-v22.21.0-win-x64.zip` or `node-v22.23.5-win-x64.zip` (checked against `SHASUMS256.txt`) into a folder of your own and put
   that folder first on `PATH` in one terminal only: `$env:PATH = "<folder>;$env:PATH"` in
-  PowerShell. Every npm command run in that terminal then uses 22.21.0.
+  PowerShell. Every npm command run in that terminal then uses that Node.js.
 - **macOS:** the `.pkg` from the same page, or [nvm](https://github.com/nvm-sh/nvm) or
   [fnm](https://github.com/Schniz/fnm): `nvm install` or `fnm install` in the repository root
   (both read `.nvmrc`, so they install 22.21.0).
@@ -57,8 +62,8 @@ Install Node.js 22.21.0 exactly; installers that pick "the latest LTS" give anot
 Check the environment; none of these needs the network:
 
 ```bash
-node --version             # expect v22.21.0
-npm --version              # expect 10.9.4
+node --version             # expect a 22.x release from v22.13.0, below v23
+npm --version              # expect 10.9.4 or 10.9.9 on the verified Node.js releases
 node -p "process.platform + ' ' + process.arch"
 node -p "require('node:os').tmpdir()"
 node -e "require('node:sqlite'); console.log('node:sqlite available')"
@@ -94,9 +99,16 @@ The repository uses LF line endings (`.gitattributes`). If Git converts them on 
 ## Build and verification
 
 ```bash
-npm run verify             # all of the steps below, in order; exit code 0 means the setup works
-npm run check:fast         # development feedback (about two minutes); never acceptance
+npm run verify             # first-time setup, or a full local test pass: lint, typecheck, build and every test
+npm run check:fast         # start of a new task, or after each edit; not acceptance
 ```
+
+When a new task starts, and while working, run `npm run check:fast`. That command leaves failure
+detection out. Use `npm run verify` before a commit, after a tooling change, or to confirm a fresh
+clone. `check:all` below is the acceptance; it already includes lint, typecheck, build and every
+test, so run `verify` as well only when that result must be recorded on its own. Do not run
+`check:failures` or `check:all` as day-to-day feedback. See README.md, "Which verification
+command to run".
 
 `check:fast` runs lint, typecheck, build, `db:check` and the documentation checks at once, then
 the server application tests (every test outside `server/test/scripts/`), the client tests and the
@@ -104,8 +116,13 @@ quick tooling tests, each a PASS or a FAIL, with logs in `.run/check-fast/`; exi
 failed. It starts no application, browser or benchmark and leaves failure detection out:
 `check:all` below is the acceptance. See README.md, "Development feedback: check:fast".
 
-`npm run check:ui` (after `npm run build`) runs 64 checks of the page in a real headless browser,
+`npm run check:ui` (after `npm run build`) runs 72 checks of the page in a real headless browser,
 on throwaway databases of its own, and saves screenshots: `npm run check:ui -- --out <folder>`.
+The checks cover the three tabs, Positions sorting (including Direction) and independent symbol
+searches, automatic Trade History filters (including dates typed one digit at a time), Trade
+History and Trade Details sorting across pages, Trade History column resizing, Copy Trade ID,
+Execute and Cancel confirmation, stale position selection, keyboard selection, and the layouts
+at 1280, 768 and 390 px.
 
 For acceptance, everything at once, including the reviewer workflow, the benchmarks, the failure-detection checks
 and the documentation checks, each run in a folder of its own under `.run/check-all/`:
@@ -114,6 +131,7 @@ and the documentation checks, each run in a folder of its own under `.run/check-
 npm run check:all                  # complete verification; exit code 0 only when it all passed
 npm run check:all -- --quick       # leaves out the benchmarks: never complete verification
 npm run check:all -- --verbose     # every check, command, test and detail, as it runs
+npm run check:all -- --deadline-scale 2   # every deadline, phase limit and grace period doubled
 npm run check:failures             # failure detection alone
 npm run check:docs                 # documentation checks alone
 ```
@@ -127,8 +145,8 @@ One step at a time:
 npm run lint               # ESLint over the repository
 npm run typecheck          # API and frontend, no output files
 npm run build              # API to server/dist/, frontend to client/dist/
-npm test -w server         # API and tool tests (1,909 on 2026-11-22: 1,908 run, 1 Linux-only test skipped elsewhere)
-npm test -w client         # frontend tests (457 on 2026-11-22)
+npm test -w server         # API and tool tests (2,358 on 2026-12-20: 2,357 run, 1 Linux-only test skipped elsewhere; 1,909 on 2026-11-22: 1,908 run)
+npm test -w client         # frontend tests (493 on 2026-12-20; 457 on 2026-11-22)
 npm run db:check -w server # the migrations folder has no conflicts (drift is a test: schema-drift.test.ts)
 ```
 
@@ -333,8 +351,8 @@ in `.run/review/`, which Git ignores:
 
 | Path | What |
 | --- | --- |
-| `.run/review/benchmark.db` | 25,000 deterministic trades (db:seed's generator, dataset version 2, seed `trade-blotter`): 181 symbols, 167 open positions; only ever read |
-| `.run/review/scratch.db` | 120 deterministic trades (seed `trade-blotter-scratch`), and whatever you book in the scratch frontend |
+| `.run/review/benchmark.db` | 25,000 deterministic logical trades (db:seed's generator, dataset version 3, seed `trade-blotter`): 181 symbols, 162 open Executed positions, 179 listed; only ever read |
+| `.run/review/scratch.db` | 120 deterministic logical trades (seed `trade-blotter-scratch`), and whatever you book in the scratch frontend |
 | `.run/review/run/benchmark/`, `run/scratch/` | Each pair's run record (process ids, tokens, database, ports) and its `api.log` and `web.log` |
 | `.run/review/logs/` | The current run only: `run.json` (its id, and each step's status, times, process and exit code), each step's output (`review-0N.log`; a step run again keeps the earlier one as `review-0N.attempt-<n>.log`), the build log and step 05's command logs |
 | `.run/review/logs/history/<run id>/` | Earlier runs' logs and `run.json`, moved there by `review:01` when it starts a new run; a step still marked running then is shown as INTERRUPTED. Logs from before runs were recorded are in `history/before-runs-<time>/`. Nothing in the history is deleted |
@@ -345,10 +363,11 @@ in `.run/review/`, which Git ignores:
 
 - **A database is recognised by its dataset's identity, never by a count.** Step 02 seeds only an
   empty database. A database holds its dataset when its trades, in booking order, have the SHA-256
-  fingerprint of what the seed generator's current version (`DATASET_VERSION`, now 2) makes for its
+  fingerprint of what the seed generator's current version (`DATASET_VERSION`, now 3) makes for its
   seed and count. A dataset an earlier version made is named as such (version 1 had 24 symbols and
-  18 open positions). The scratch database may also hold trades you booked after seeding: they are
-  kept, and checked with the application's own accounting.
+  18 open positions; version 2 had 181 symbols and 167 open positions, all Executed). The scratch database may also hold trades you booked after seeding: they are
+  kept, and checked with the application's own accounting. Executing or cancelling a seeded Pending
+  trade on scratch keeps that database: each seeded trade is still recognised by its booking.
 - **A database holding anything else is preserved, then replaced, by step 01, never cleared.** Such
   a database (an earlier version's dataset, changed trades, or trades booked into the read-only
   benchmark) is copied byte for byte into `.run/review/backups/<pair>-<time>/` before it is opened
@@ -388,14 +407,13 @@ in `.run/review/`, which Git ignores:
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `npm ci` warns `EBADENGINE` for `jsdom`, `@asamuzakjp/css-color`, `@asamuzakjp/dom-selector`, `w3c-xmlserializer`, `nopt` and `abbrev` | Expected on Node.js 22.21.0: these development-only packages declare `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`. The install succeeds and every check passed with them on 22.21.0, but they run outside the range they declare; see [Node.js versions](../README.md#nodejs-versions). |
-| `npm ci` warns `EBADENGINE` for `trade-blotter-ts`, `@trade-blotter/server` or `@trade-blotter/client`, or refuses with `engine-strict` set | Node.js is not 22.x from 22.21.0. Install 22.21.0 or a later 22.x and check `node --version` in the same terminal. |
+| `npm ci` warns `EBADENGINE` for `jsdom`, `@asamuzakjp/css-color`, `@asamuzakjp/dom-selector`, `w3c-xmlserializer`, `nopt` and `abbrev` | Expected on a supported Node.js below 22.22.2, including 22.21.0: these development-only packages declare `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0`. The install succeeds and every check passed with them on 22.21.0, but they run outside the range they declare; see [Node.js versions](../README.md#nodejs-versions). |
+| `npm ci` warns `EBADENGINE` for `trade-blotter-ts`, `@trade-blotter/server` or `@trade-blotter/client`, or refuses with `engine-strict` set | Node.js is outside `>=22.13.0 <23`. Install a supported 22.x release and check `node --version` in the same terminal. |
 | `npm ci` fails with a lockfile error | `package.json` and `package-lock.json` disagree, usually after a manual edit. Restore them from Git. |
 | `npm ci` fails with `ENOTCACHED`, `ENOTFOUND` or `ETIMEDOUT` | A package is missing from the cache, or the registry cannot be reached. Check the network or `npm config get registry`. |
 | `Cannot find native binding` from Vite or Vitest | The rolldown or lightningcss package for this platform is missing. Delete `node_modules` and run `npm ci` again on the same machine. |
 | PowerShell says running scripts is disabled | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or type `npm.cmd` instead of `npm`. |
-| `Trade Blotter cannot start on Node.js vX` | The runtime lacks `node:sqlite`, `JSON.rawJSON` or JSON source text. Use Node.js `22.21.0`. |
-| `review:01` fails on the Node.js version | Any version other than 22.21.0 fails, newer ones included (22.23.1 was supported until 2026-11-20). Use Node.js 22.21.0; on Windows, see the portable `.zip` under Prerequisites. |
+| `Trade Blotter cannot start on Node.js vX` | The runtime is outside `>=22.13.0 <23`, or it lacks `node:sqlite`, `JSON.rawJSON` or JSON source text. Startup, `review:01` and the other npm commands refuse before they load the tool or print a step report. Use a supported Node.js 22 release; on Windows, see the portable `.zip` under Prerequisites. |
 | `Trade Blotter could not start.` and a variable name | That environment variable has an invalid value. |
 | `EADDRINUSE`, or `Port 5173 is already in use` | The port is taken. Stop the other process, or choose another port (see [Ports](#ports-and-running-alongside-other-services)). |
 | `Database migration failed; no migration was applied.` | The reason follows. ``table `trades` already exists`` means `DATABASE_PATH` points at a file created by something else. Nothing was changed. |
@@ -420,16 +438,19 @@ in `.run/review/`, which Git ignores:
 The same commands, with no platform-specific source edits, are meant to work on Windows, Linux
 (WSL included) and macOS. The reviewer workflow is run in the environment being developed in.
 
-- **Windows 11 x64** (Chrome 157), on Node.js 22.21.0 (npm 10.9.4, SQLite 3.50.4), the supported
-  version: `npm ci` and `npm run check:all` (the seven reviewer steps with `check:ui`, `db:check`
-  and both benchmarks, failure detection and the documentation checks), most recently on
-  2026-11-22 (run `20261122T020547.013Z-5fa17b`, after `check:fast` was added). Earlier, when 22.23.1 (npm 12.0.1, SQLite
+- **Windows 11 x64** (Chrome 158), on Node.js 22.23.5 (npm 10.9.9, SQLite 3.54.1): `npm run
+  verify` and `npm run check:all` (the seven reviewer steps with `check:ui`, `db:check` and both
+  benchmarks, failure detection and the documentation checks), most recently on 2026-12-20 (run
+  `20261220T020616.163Z-2e91f7`). Earlier the same day, `npm run verify` passed on Node.js 22.21.0
+  (npm 10.9.4, SQLite 3.50.4) on the source before the supported range became `>=22.13.0 <23`.
+  Earlier, on Node.js 22.21.0 and Chrome 157: `npm ci` and `npm run check:all`
+  on 2026-11-22 (run `20261122T020547.013Z-5fa17b`, after `check:fast` was added). Earlier, when 22.23.1 (npm 12.0.1, SQLite
   3.51.3) was also supported, every command in this guide was run on it by 2026-11-13, and
   `check:all` (full and quick) passed on both versions on 2026-11-20. One intermittent Windows
   failure was seen: a reviewer test's clean-up failed with `kill EPERM` (once, on 2026-11-20). The
   clean-up now confirms termination by the process's handle or token instead; it did not recur in
   the eleven `check:all` runs since, nor in the five full runs of M4, the four of M5, the four of M6, the one of M7 or the one of M6 Phase 2, too few to rule it out.
-- **Linux under WSL 2** (Debian 11, Node.js 22.23.1, a version no longer supported, Chrome for Testing 156 in `~/.local`):
+- **Linux under WSL 2** (Debian 11, Node.js 22.23.1, a supported 22.x release that is not one of the two verified runtimes, Chrome for Testing 156 in `~/.local`):
   `check:ui` ran there with Linux Node.js against the Windows checkout, finding the browser without
   `CHROME_PATH` (44 of 44 on 2026-11-13, before the eighteen checks added since); so did the process probe (`/proc`, including thread
   ids), the process manager with a stand-in application (start, tokens, process-group stop,

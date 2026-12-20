@@ -4,17 +4,17 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": "22.21.0"
+    "node": ">=22.13.0 <23"
   },
   "scripts": {
-    "dev": "node --watch --disable-warning=ExperimentalWarning src/main.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "dev": "node --watch --disable-warning=ExperimentalWarning --import ./scripts/require-runtime.ts src/main.ts",
+    "build": "node --disable-warning=ExperimentalWarning scripts/require-runtime.ts && tsc -p tsconfig.build.json",
     "start": "node --disable-warning=ExperimentalWarning dist/main.js",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run",
-    "db:generate": "drizzle-kit generate",
-    "db:check": "drizzle-kit check",
-    "db:migrate": "node --disable-warning=ExperimentalWarning src/migrate.ts"
+    "typecheck": "node --disable-warning=ExperimentalWarning scripts/require-runtime.ts && tsc --noEmit -p tsconfig.json",
+    "test": "node --disable-warning=ExperimentalWarning scripts/require-runtime.ts && vitest run",
+    "db:generate": "node --disable-warning=ExperimentalWarning scripts/require-runtime.ts && drizzle-kit generate",
+    "db:check": "node --disable-warning=ExperimentalWarning scripts/require-runtime.ts && drizzle-kit check",
+    "db:migrate": "node --disable-warning=ExperimentalWarning --import ./scripts/require-runtime.ts src/migrate.ts"
   },
   "dependencies": {
     "@fastify/swagger": "9.9.0",

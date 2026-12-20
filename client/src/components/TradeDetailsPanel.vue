@@ -6,7 +6,6 @@ import type { SortField, Trade } from '../api/contracts.ts'
 import { describeTrade } from '../lib/cancellation.ts'
 import { useColumnVisibility, type ChoosableColumn } from '../lib/column-visibility.ts'
 import { useResizableGrid, type ResizableColumn } from '../lib/column-widths.ts'
-import { formatDecimal } from '../lib/decimal-text.ts'
 import { positionDirection } from '../lib/positions.ts'
 import { ariaSortFor, DEFAULT_TRADE_SORT, directionLabel, SORT_FIELDS } from '../lib/trade-filters.ts'
 import { useBlotterStore } from '../stores/blotter.ts'
@@ -14,8 +13,10 @@ import { useCancellationStore } from '../stores/cancellation.ts'
 import { useExecutionStore } from '../stores/execution.ts'
 import { useDetailsStore } from '../stores/details.ts'
 import { useTradeDialogStore } from '../stores/trade-dialog.ts'
+import CopyTradeId from './CopyTradeId.vue'
 import ColumnChooser from './ColumnChooser.vue'
 import ColumnResizer from './ColumnResizer.vue'
+import DecimalValue from './DecimalValue.vue'
 import ExactValuesToggle from './ExactValuesToggle.vue'
 import LocalTimestamp from './LocalTimestamp.vue'
 import MoneyValue from './MoneyValue.vue'
@@ -27,9 +28,9 @@ import TradePager from './TradePager.vue'
  * The trades of the position chosen in the master grid: one page at a time from GET /trades/page
  * with symbolMatch=exact, so only that symbol's trades (MS never shows MSFT or MSTR). The API
  * sorts, counts and pages them; this panel never loads every trade. Columns can be resized and
- * hidden, as in the Positions grid. Each row's first cell has an edit button, which opens the trade
- * dialog (Execute, Keep Pending, Cancel with a reason, for a Pending trade), and a History button,
- * which opens the same dialog with the trade's audit history.
+ * hidden, as in the Positions grid. Each row's first cell has a Trade Details button, which opens
+ * the one Trade Details popup: the trade, its status, timestamps, cancellation information, audit
+ * history, and Execute or Cancel for a Pending trade, each with confirmation.
  */
 const blotter = useBlotterStore()
 const details = useDetailsStore()
@@ -44,8 +45,8 @@ const tradeDialog = useTradeDialogStore()
 
 const opener = (event: Event): HTMLElement | null => event.currentTarget instanceof HTMLElement ? event.currentTarget : null
 
-/** A row's edit button: the trade dialog, which offers Execute and Cancel for a Pending trade. */
-function startEdit(trade: Trade, event: Event): void {
+/** A row's details button: the one Trade Details popup, with the trade, its actions and its audit history. */
+function openDetails(trade: Trade, event: Event): void {
   tradeDialog.openFor(trade, opener(event), 'details')
 }
 
@@ -54,32 +55,27 @@ function startCancelForSymbol(event: Event): void {
   if (symbol.value !== undefined) void cancellation.openForSymbol(symbol.value, 'details', opener(event))
 }
 
-/** A row's History button: the trade dialog with the trade's audit history, read only. */
-function showHistory(trade: Trade, event: Event): void {
-  tradeDialog.openFor(trade, opener(event), 'details', true)
-}
-
 const VISIBLE_TRADES = 25
 
 type TradeColumn = ResizableColumn & ChoosableColumn & { readonly field?: SortField; readonly numeric?: boolean }
 
 /**
- * In order. Actions comes first, so each trade's edit and History buttons are always in view; the
+ * In order. Actions comes first, so each trade's details and copy buttons are always in view; the
  * execution time identifies a trade within one symbol, so it is always shown too.
  */
 const COLUMNS: readonly TradeColumn[] = [
-  { key: 'actions', label: 'Actions', essential: true, minWidth: 96, maxWidth: 200 },
+  { key: 'actions', label: 'Actions', essential: true, minWidth: 120, maxWidth: 640 },
   { key: 'executedAt', label: 'Executed at', field: 'executedAt', essential: true, minWidth: 150, maxWidth: 480 },
-  { key: 'side', label: 'Side', minWidth: 76, maxWidth: 240 },
-  { key: 'status', label: 'Status', minWidth: 112, maxWidth: 240 },
+  { key: 'side', label: 'Side', field: 'side', minWidth: 76, maxWidth: 240 },
+  { key: 'status', label: 'Status', field: 'status', minWidth: 112, maxWidth: 240 },
   { key: 'quantity', label: 'Quantity', field: 'quantity', numeric: true, minWidth: 120, maxWidth: 800 },
   { key: 'price', label: 'Price', field: 'price', numeric: true, minWidth: 100, maxWidth: 800 },
-  { key: 'notional', label: 'Notional', numeric: true, minWidth: 116, maxWidth: 800 },
+  { key: 'notional', label: 'Notional', field: 'notional', numeric: true, minWidth: 116, maxWidth: 800 },
   { key: 'symbol', label: 'Symbol', field: 'symbol', hiddenByDefault: true, minWidth: 104, maxWidth: 480 },
-  { key: 'createdAt', label: 'Created at', hiddenByDefault: true, minWidth: 136, maxWidth: 480 },
-  { key: 'updatedAt', label: 'Updated at', hiddenByDefault: true, minWidth: 136, maxWidth: 480 },
-  { key: 'bookingSequence', label: 'Booking sequence', numeric: true, hiddenByDefault: true, minWidth: 176, maxWidth: 400 },
-  { key: 'id', label: 'Trade ID', hiddenByDefault: true, minWidth: 104, maxWidth: 480 },
+  { key: 'createdAt', label: 'Created at', field: 'createdAt', hiddenByDefault: true, minWidth: 136, maxWidth: 480 },
+  { key: 'updatedAt', label: 'Updated at', field: 'updatedAt', hiddenByDefault: true, minWidth: 136, maxWidth: 480 },
+  { key: 'bookingSequence', label: 'Booking sequence', field: 'bookingSequence', numeric: true, hiddenByDefault: true, minWidth: 176, maxWidth: 400 },
+  { key: 'id', label: 'Trade ID', field: 'id', hiddenByDefault: true, minWidth: 104, maxWidth: 480 },
 ]
 
 const visibility = useColumnVisibility(COLUMNS)
@@ -90,10 +86,11 @@ const scroller = ref<HTMLElement | null>(null)
 const grid = useResizableGrid(visibleColumns, table, scroller)
 const { resized, tableStyle, columnStyle, dragging, reset, scrollbarRoom } = grid
 
-const MONEY_COLUMNS = ['price', 'notional'] as const
+const MONEY_COLUMNS = ['quantity', 'price', 'notional'] as const
 
 /**
- * Exact values on: rounded money in the grid and the position's average cost above it show their
+ * Exact values on: rounded quantities and money in the grid, and the position's executed net and
+ * average cost above it, show their
  * exact values too (otherwise only as a tooltip and for screen readers). A column of fixed width
  * grows to fit them.
  */
@@ -103,6 +100,13 @@ watch(showExact, async () => {
   await nextTick()
   for (const key of MONEY_COLUMNS) if (visibleColumns.value.some((column) => column.key === key)) grid.fitToContents(key)
 })
+
+/** A failed copy adds a sentence beside the button. A column of fixed width grows to fit it. */
+async function fitCopyFailure(): Promise<void> {
+  if (!grid.resized.value) return
+  await nextTick()
+  grid.fitToContents('actions')
+}
 
 /** The chosen position as GET /positions last listed it; undefined once it is flat. */
 const position = computed(() => positions.value.items.find((candidate) => candidate.symbol === symbol.value))
@@ -122,7 +126,7 @@ const caption = computed(() => {
   const order = field === DEFAULT_TRADE_SORT.sortBy && direction === DEFAULT_TRADE_SORT.sortDirection
     ? 'newest execution first'
     : `sorted by ${fieldLabel.toLowerCase()}, ${directionLabel(field, direction).toLowerCase()}`
-  return `Trades in ${shownSymbol.value ?? ''}, ${order}. Each trade is shown with its status. Times are in your time zone; a Pending trade has no execution time. Prices and notionals are rounded to 2 decimal places.`
+  return `Trades in ${shownSymbol.value ?? ''}, ${order}. Each trade is shown with its status. Times are in your time zone; a Pending trade has no execution time. Quantities, prices and notionals are rounded to 2 decimal places.`
 })
 
 const pager = computed(() => ({
@@ -141,7 +145,7 @@ const summary = computed(() => {
 
 const cellText = (trade: Trade, key: string): string => {
   switch (key) {
-    case 'quantity': return formatDecimal(trade.quantity)
+    case 'quantity': return trade.quantity
     case 'symbol': return trade.symbol
     case 'bookingSequence': return trade.bookingSequence.toLocaleString('en-US')
     case 'id': return trade.id
@@ -184,7 +188,7 @@ const cellText = (trade: Trade, key: string): string => {
               </span>
             </dd>
           </div>
-          <div><dt>Executed net</dt><dd class="numeric executed-net">{{ formatDecimal(position.executedNetQuantity) }}</dd></div>
+          <div><dt>Executed net</dt><dd class="numeric executed-net"><DecimalValue :value="position.executedNetQuantity" :show-exact="showExact" /></dd></div>
           <div>
             <dt>Average cost</dt>
             <dd class="numeric average-cost"><MoneyValue :value="position.averageCost" :show-exact="showExact" /></dd>
@@ -276,29 +280,20 @@ const cellText = (trade: Trade, key: string): string => {
                   <td v-else-if="column.key === 'actions'" class="actions">
                     <button
                       type="button"
-                      class="icon-button trade-edit"
-                      :aria-label="`Edit the trade: ${describeTrade(trade)}, ${trade.status}`"
-                      title="Edit"
-                      @click="startEdit(trade, $event)"
-                    >
-                      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                        <path d="M10.6 2.6l2.8 2.8-7.6 7.6-3.4.6.6-3.4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-                        <path d="M9.2 4l2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.5" />
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
-                      class="icon-button show-history"
-                      :aria-label="`Audit history of the trade: ${describeTrade(trade)}, ${trade.status}`"
-                      title="History"
-                      @click="showHistory(trade, $event)"
+                      class="icon-button trade-details"
+                      :aria-label="`Trade details: ${describeTrade(trade)}, ${trade.status}`"
+                      title="Trade details"
+                      @click="openDetails(trade, $event)"
                     >
                       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
                         <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.5" />
-                        <path d="M8 4.4V8l2.6 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                        <path d="M8 7.2v4.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                        <circle cx="8" cy="4.8" r="1" fill="currentColor" />
                       </svg>
                     </button>
+                    <CopyTradeId :id="trade.id" kind="trade" @failed="fitCopyFailure" />
                   </td>
+                  <td v-else-if="column.key === 'quantity'" class="numeric quantity"><DecimalValue :value="trade.quantity" :show-exact="showExact" /></td>
                   <td v-else-if="column.key === 'price'" class="numeric price"><MoneyValue :value="trade.price" :show-exact="showExact" /></td>
                   <td v-else-if="column.key === 'notional'" class="numeric notional"><MoneyValue :value="trade.notional" :show-exact="showExact" /></td>
                   <td v-else-if="column.key === 'createdAt'" class="recorded"><LocalTimestamp :utc="trade.createdAt" /></td>
@@ -312,10 +307,10 @@ const cellText = (trade: Trade, key: string): string => {
         <TradePager placement="bottom" v-bind="pager" />
       </template>
       <p id="details-help" class="hint">
-        Only trades in exactly {{ symbol }} are listed, each once with its status. The edit button opens a trade, to execute or cancel it
-        while it is Pending; History opens it with its audit history. Prices and notionals are shown to 2 decimal places; point at one,
-        or turn on Exact values, for its exact value. Choose Executed at, Quantity or Price to sort. To resize a column, drag the edge of its header,
-        or focus the edge and press the Left or Right arrow key.
+        Only trades in exactly {{ symbol }} are listed, each once with its status. Trade Details opens the trade, its audit history,
+        and Execute or Cancel while it is Pending, each with confirmation. Copy Trade ID copies the complete id. Quantities, prices and notionals
+        are shown to 2 decimal places; point at one, or turn on Exact values, for its exact value. Choose a column header to sort.
+        To resize a column, drag the edge of its header, or focus the edge and press the Left or Right arrow key.
       </p>
     </template>
   </section>

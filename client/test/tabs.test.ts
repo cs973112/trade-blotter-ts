@@ -128,16 +128,16 @@ describe('tabs on the page', () => {
     await flushPromises()
     await page.find('section[aria-labelledby="blotter-heading"] thead th:nth-child(2) button').trigger('click')
     await flushPromises()
-    await page.find('nav.pager select').setValue('25')
+    await page.find('section[aria-labelledby="blotter-heading"] nav.pager select').setValue('25')
     await flushPromises()
-    await page.find('nav.pager .pager-controls > button:nth-of-type(2)').trigger('click')
+    await page.find('section[aria-labelledby="blotter-heading"] nav.pager .pager-controls > button:nth-of-type(2)').trigger('click')
     await flushPromises()
     const before = server.sequence()
     const shown = (): string[] => [
       (page.find('#filter-symbol').element as HTMLInputElement).value,
       page.find('section[aria-labelledby="blotter-heading"] th[aria-sort]').text(),
-      page.find('nav.pager .pager-position').text(),
-      (page.find('nav.pager select').element as HTMLSelectElement).value,
+      page.find('section[aria-labelledby="blotter-heading"] nav.pager .pager-position').text(),
+      (page.find('section[aria-labelledby="blotter-heading"] nav.pager select').element as HTMLSelectElement).value,
       page.findAll('section[aria-labelledby="blotter-heading"] tbody th').map((cell) => cell.text()).join(','),
     ]
     const state = shown()

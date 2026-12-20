@@ -4,18 +4,18 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { loadConfig } from '../src/config.ts'
 import { compareTrades, DEFAULT_TRADE_SORT, type TradeSort } from '../src/domain/trade-query.ts'
-import type { Trade } from '../src/domain/trade.ts'
+import type { ListedTrade } from '../src/domain/trade-status.ts'
 import { createServer } from '../src/server.ts'
 import {
   expectedDifference, expectedPage, expectedResponse, readSnapshot, scenarioPath, type Expected, type PagePosition, type Scenario, type Snapshot,
-} from './perf-api.ts'
+} from './perf-api-impl.ts'
 import type { Report } from './review-context.ts'
-import { seedDatabase, type Protection } from './trade-data.ts'
+import { seedDatabase, type Protection } from './trade-data-impl.ts'
 
 /**
  * Step 04: functional checks against running applications. Every expected result is computed
  * independently from the database, read through a read-only connection, with the domain's own
- * order (compareTrades) and accounting (calculatePositions, through perf-api's expectedResponse);
+ * order (compareTrades) and accounting (calculateStatusPositions, through perf-api's expectedResponse);
  * a check passes only when the response matches it exactly, decimals included. These checks only
  * read the reviewer databases; bookings are made through an API of their own on a throwaway
  * database, removed afterwards.
@@ -51,7 +51,7 @@ async function request(url: string, init: RequestInit = {}): Promise<Answer> {
 /**
  * Every row of the trades table and every audit entry, summarised (counts, the highest booking
  * sequence, each row's status), read only: a refusal that wrote anything, a Pending row included,
- * changes it. The dataset fingerprint covers Executed trades only.
+ * changes it. The snapshot fingerprint covers every physical row.
  */
 function everyWrite(path: string): string {
   const client = new DatabaseSync(path, { readOnly: true })
@@ -77,15 +77,15 @@ async function check(report: Report, name: string, run: () => Promise<string | u
 }
 
 const everything = (): boolean => true
-const isMs = (t: Trade): boolean => t.symbol.includes('MS')
-const isBuy = (t: Trade): boolean => t.side === 'Buy'
+const isMs = (t: ListedTrade): boolean => t.symbol.includes('MS')
+const isBuy = (t: ListedTrade): boolean => t.side === 'Buy'
 const HALF_2026 = { executedFrom: '2026-01-01T00:00:00.000Z', executedTo: '2026-06-30T23:59:59.999Z' }
-const inHalf2026 = (t: Trade): boolean => t.executedAt >= HALF_2026.executedFrom && t.executedAt <= HALF_2026.executedTo
+const inHalf2026 = (t: ListedTrade): boolean => t.executedAt !== null && t.executedAt >= HALF_2026.executedFrom && t.executedAt <= HALF_2026.executedTo
 
 const sortQuery = (sort: TradeSort): Record<string, string> =>
   sort.field === DEFAULT_TRADE_SORT.field && sort.direction === DEFAULT_TRADE_SORT.direction ? {} : { sortBy: sort.field, sortDirection: sort.direction }
 
-function pageAt(query: Record<string, string>, matches: (t: Trade) => boolean, sort: TradeSort, pageSize: number, at: PagePosition): Scenario {
+function pageAt(query: Record<string, string>, matches: (t: ListedTrade) => boolean, sort: TradeSort, pageSize: number, at: PagePosition): Scenario {
   return { kind: 'page', name: 'check', query, matches, sort, pageSize, at }
 }
 
@@ -161,7 +161,7 @@ export async function readOnlyChecks(report: Report, target: CheckTarget, snapsh
     ['side Buy', { side: 'Buy' }, isBuy, DEFAULT_TRADE_SORT],
     ['executed 2026-01-01 to 2026-06-30 (UTC)', HALF_2026, inHalf2026, DEFAULT_TRADE_SORT],
     ['"ms" + Buy + first half of 2026, by price', { symbol: 'ms', side: 'Buy', ...HALF_2026, sortBy: 'price', sortDirection: 'asc' },
-      (t: Trade) => isMs(t) && isBuy(t) && inHalf2026(t), { field: 'price', direction: 'asc' }],
+      (t: ListedTrade) => isMs(t) && isBuy(t) && inHalf2026(t), { field: 'price', direction: 'asc' }],
   ] as const
   for (const [name, query, matches, sort] of filters) {
     await check(report, `${label}: filter ${name}: first, middle and last page, totalCount and totalPages`, async () =>
@@ -216,6 +216,7 @@ export async function bookingChecks(report: Report, disposable: Disposable): Pro
     const address = server.server.address()
     const api = `http://127.0.0.1:${String(typeof address === 'object' && address !== null ? address.port : 0)}`
     const post = (body: string) => request(`${api}/trades`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
+    const seeded = await readSnapshot(path)
     report.info(`Bookings: a throwaway copy of the scratch dataset (${String(disposable.count)} trades) with an API of its own`, path)
 
     /** Positions as the API lists them, without the trade booked here, whose symbol only it has. */
@@ -232,7 +233,7 @@ export async function bookingChecks(report: Report, disposable: Disposable): Pro
       booked = /"id":"([^"]+)"/.exec(answer.body)?.[1]
       bookedAnswer = JSON.parse(answer.body) as Record<string, unknown>
       const want = ['"symbol":"ZZREVIEW"', '"side":"Buy"', '"quantity":0.0000000001', '"price":999999999999999.9999999999',
-        '"status":"Pending"', '"executedAt":null', '"createdBy":"User"', `"bookingSequence":${String(disposable.count + 1)}`]
+        '"status":"Pending"', '"executedAt":null', '"createdBy":"User"', `"bookingSequence":${String(seeded.nextBookingSequence)}`]
       const missing = want.find((part) => !answer.body.includes(part))
       return missing === undefined ? undefined : `the response lacks ${missing}: ${answer.body}`
     })
@@ -279,7 +280,7 @@ export async function bookingChecks(report: Report, disposable: Disposable): Pro
       const views = [
         [{}, everything, DEFAULT_TRADE_SORT],
         [{ sortBy: 'price', sortDirection: 'desc' }, everything, { field: 'price', direction: 'desc' }],
-        [{ symbol: 'review', side: 'Buy' }, (t: Trade) => t.symbol.includes('REVIEW') && isBuy(t), DEFAULT_TRADE_SORT],
+        [{ symbol: 'review', side: 'Buy' }, (t: ListedTrade) => t.symbol.includes('REVIEW') && isBuy(t), DEFAULT_TRADE_SORT],
       ] as const
       for (const [query, matches, sort] of views) {
         const index = snapshot.trades.filter(matches).sort(compareTrades(sort)).findIndex((t) => t.id === booked)

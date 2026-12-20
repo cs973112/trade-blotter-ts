@@ -36,29 +36,24 @@ verification history and the tooling's limits visible. Run folders named here ar
   not on mutated copies.
 - **Ctrl+C and SIGTERM are tested through a stand-in signal source**, not a real console: Windows
   cannot send Ctrl+C to one process, and the tests' own process must not receive it.
-- **Deadlines are fixed** (`STEP_DEADLINES_MS`, `PHASE_LIMITS_MS`, the supervisor's five-minute
-  `GRACE_MS`). A machine where `review:05` or `review:06` takes over 45 minutes fails at the
-  deadline.
-- **The individual commands are not supervised.** `npm run review:06`, `perf:ui` and the other
-  commands run alone still end at an error nothing caught, without their summary; their
-  applications are then stopped with `npm run review:07`. `perf-ui.ts` still rejects requests
-  outstanding when Chrome's connection closes, whether or not anything awaits them.
-- **The documentation checks read three documents** (`README.md`, `docs/setup.md`,
-  `docs/architecture.md`); this page and the [roadmap](roadmap.md) are not checked by `check:docs`.
+- **Node.js 22.13.0 to 22.17.x can pass the version gate and still fail to run the TypeScript tools.**
+  The supported range is `>=22.13.0 <23`, and `review:01` reports PASS for every 22.x release in
+  that range. The npm commands run `.ts` sources directly (`node --import … server/scripts/review.ts`).
+  Node enables type stripping by default from 22.18.0; 22.13 through 22.17 need
+  `--experimental-strip-types`. The verified runtimes, 22.21.0 and 22.23.5, are not affected.
 
 ### Application
 
 The product's limits are in the README's [Known limitations](../README.md#known-limitations):
 among them, there is no authentication (the actors are labels the server assigns), a booking cannot
 give an execution time, Pending exposure is not shown by default, filtered counts are not faster,
-`GET /trades` returns every trade at once, and the two dependency advisories are not assessed.
+`GET /trades` returns every matching logical trade at once, and the two dependency advisories are not assessed.
 
-- **The API benchmark's dataset check sees Executed trades only.** `perf:api` and `review:06` stop
-  when the trades change while they run, by comparing a fingerprint of the Executed trades; a
-  Pending trade booked meanwhile (into the lists, but not the positions) is not noticed. It was so
-  before M7, when Pending bookings were optional; with every booking Pending it matters more. Book
-  nothing on the benchmark applications while they are measured (the browser checklist already says
-  so).
+- **Notional sort is in memory.** Sorting Trade History or Trade Details by Notional reads every
+  matching trade and sorts them in memory, because notional is quantity × price and is not a
+  stored column. No migration was added. In `check:all` run `20261220T020616.163Z-2e91f7` on
+  25,000 trades, a Notional page took 814–889 ms and `GET /trades` sorted by Notional 1450 ms
+  ascending and 1593 ms descending.
 
 ## Verification failures and their resolutions
 
@@ -79,7 +74,16 @@ overwritten, and no failure was retried without a specific correction.
 | `20261121T144350.160Z-af960e` | M6 | Failure detection's control for `audit-update-recorded-as-update` | `trade-audit.test.ts`'s trigger test exceeded 5 s in the unmodified copy: the first server composition in a process loads 241 CommonJS modules synchronously, and the machine's file access was slow at the time (imports 18.7 s instead of 1.3 s) | That test alone allows 15 s; its assertions and every other limit are unchanged |
 | (no run folder) | M6 | `npm run check:all` exited at once with code 13, "unsettled top-level await" | Launcher import cycle: `check-all.ts`'s `main` imported the supervisor, which imports `check-all.ts` while it was still being evaluated, so each waited for the other | The entry point is `check-all-main.ts`, which nothing imports; `check-all.ts` starts nothing; `check-all-main.test.ts` runs the real entry point and npm in processes of their own |
 | `20261121T185909.262Z-f3f411` | M6 | `test-isolation.test.ts`; the npm launcher test, 5 s timeout | The new supervisor and launcher tests and the stand-in worker imported `node:child_process` directly; npm starting under the full suite took over 5 s | Process creation goes through `test/support/child-process.ts` (new `finished`, `runCommand`, `npmCommand`, `startDetachedNode`), with no new exception to the isolation rule; the launcher tests allow 60 s each |
+| `20261219T233132.649Z-35702d` | M5 UI Usability | `check-all-supervisor.test.ts` (process 12232 expected stopped or reused, reported unverified); failure detection's control for `exact-symbol-match` | After a token-confirmed stop, `processStatuses` used `commandLinesOf`, which drops an empty or unreadable command line and reports unverified even when the occupying process is not Node; `waitForExit` / `identify` already treat a non-Node occupant as reused. The exact-symbol control's first `beforeEach` `createTestServer` timed out at 10 s on a cold copy (10,084 ms; later hooks 200–1,300 ms) | `processStatuses` now uses `describeProcesses` and `statusOfListedProcess`, matching `identify`: a living non-Node process with an unreadable command line is reused. The API test hooks in `symbol-match.test.ts` and `api/lifecycle.test.ts` allow 30 s. Isolated reruns passed; the later `check:all` runs (`20261220T004857.538Z-d7c9b6` and `20261220T020616.163Z-2e91f7`) passed |
 
 Earlier intermittent failure, outside these runs: on 2026-11-20, on Node.js 22.23.1, a reviewer
 test's clean-up failed with `kill EPERM` after its own checks had passed; the clean-up was replaced
 by confirmed termination and it has not recurred.
+
+`npm run verify` on Node.js 22.23.5 after the M5 UI Usability `check:all` also failed once, on
+2026-12-20, outside `check:all`: six server tests timed out or hit `EBUSY` removing a supervisor
+test folder (`migrate-command.test.ts`, three `perf-api.test.ts` process probes, one
+`perf-ui.test.ts` test, one `check-all-supervisor.test.ts` test). The process-probe log showed
+`netstat` taking 14.8 s; the same four files then passed in isolation (66 passed, 1 skipped) in
+244 s. The assertions were not changed. A later `npm run verify` on Node.js 22.23.5 passed
+(2,357 server tests passed, 1 skipped, and 493 frontend tests).

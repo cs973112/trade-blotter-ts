@@ -274,12 +274,12 @@ describe('application: searching, filtering and sorting trades', () => {
     let reads = 0
     const counting = countingReads(trades, () => { reads++ })
 
-    const error = await counting.listTrades({ side: 'hold', sortBy: 'notional' }).catch((caught: unknown) => caught)
+    const error = await counting.listTrades({ side: 'hold', sortBy: 'Notional' }).catch((caught: unknown) => caught)
 
     expect(error).toBeInstanceOf(TradeQueryValidationError)
     expect((error as TradeQueryValidationError).errors).toEqual({
       side: ['side must be Buy or Sell.'],
-      sortBy: ['sortBy must be one of executedAt, symbol, quantity, price.'],
+      sortBy: ['sortBy must be one of executedAt, symbol, quantity, price, side, status, notional, createdAt, updatedAt, bookingSequence, id.'],
     })
     expect((error as TradeQueryValidationError).message).toBe('side must be Buy or Sell.')
     expect(reads).toBe(0)

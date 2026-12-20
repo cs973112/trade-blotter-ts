@@ -279,7 +279,7 @@ describe('API client: GET /trades query parameters', () => {
     fakeApi({
       'GET /trades': problem(400, {
         type: 'urn:trade-blotter:problem:invalid-query', title: 'Invalid query', detail: 'symbol must be at most 64 characters.',
-        errors: { sortBy: ['sortBy must be one of executedAt, symbol, quantity, price.'], symbol: ['symbol must be at most 64 characters.'] },
+        errors: { sortBy: ['sortBy must be one of executedAt, symbol, quantity, price, side, status, notional, createdAt, updatedAt, bookingSequence, id.'], symbol: ['symbol must be at most 64 characters.'] },
       }),
     })
 
@@ -287,7 +287,7 @@ describe('API client: GET /trades query parameters', () => {
 
     expect(error.kind).toBe('invalid-query')
     expect(error.message).toBe(
-      'The filters were not accepted. symbol must be at most 64 characters. sortBy must be one of executedAt, symbol, quantity, price.',
+      'The filters were not accepted. symbol must be at most 64 characters. sortBy must be one of executedAt, symbol, quantity, price, side, status, notional, createdAt, updatedAt, bookingSequence, id.',
     )
   })
 
@@ -374,5 +374,23 @@ describe('API client: GET /trades/page', () => {
 
     expect((await api.listTrades({ side: 'Buy' })).map((item) => item.id)).toEqual(['t1'])
     expect(server.calls.map((call) => call.url)).toEqual(['/trades?side=Buy'])
+  })
+
+  it('refuses a Pending or Cancelled trade that carries an execution time, and an Executed trade without one', async () => {
+    const row = (status: string, executedAt: string) =>
+      `{"id":"t1","bookingSequence":1,"symbol":"A","side":"Buy","quantity":1,"price":1,"notional":1,"status":"${status}",` +
+      `"executedAt":${executedAt},"createdAt":"2026-03-01T12:00:00.000Z","updatedAt":"2026-03-01T12:00:00.000Z",` +
+      `"createdBy":"User","updatedBy":"User","originalTradeId":null,"cancellationReason":null,"cancellationTradeId":null}`
+
+    fakeApi({ 'GET /trades': json(`[${row('Pending', '"2026-01-02T14:30:00.123Z"')}]`) })
+    expect((await failure(api.listTrades())).kind).toBe('server')
+    vi.unstubAllGlobals()
+
+    fakeApi({ 'GET /trades': json(`[${row('Cancelled', '"2026-01-02T14:30:00.123Z"')}]`) })
+    expect((await failure(api.listTrades())).kind).toBe('server')
+    vi.unstubAllGlobals()
+
+    fakeApi({ 'GET /trades': json(`[${row('Executed', 'null')}]`) })
+    expect((await failure(api.listTrades())).kind).toBe('server')
   })
 })

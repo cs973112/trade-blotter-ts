@@ -25,7 +25,7 @@ beforeEach(() => {
     cpSync(join(REPOSITORY_ROOT, file), join(root, file))
   }
   mkdirSync(join(root, 'client/src/components'), { recursive: true })
-  writeFileSync(join(root, 'client/src/components/Page.vue'), '<template><button>Apply</button><h2>Positions &amp; Trade Details</h2></template>\n')
+  writeFileSync(join(root, 'client/src/components/Page.vue'), '<template><button>Clear All Filters</button><h2>Positions &amp; Trade Details</h2></template>\n')
   mkdirSync(join(root, 'docs/screenshots'), { recursive: true })
   writeFileSync(join(root, 'docs/screenshots/page.png'), '')
 })
@@ -38,18 +38,21 @@ const API_TABLE = '## API\n\n| Endpoint | What |\n| --- | --- |\n| `POST /trades
   '| `POST /trades/{id}/execution` | Execute |\n| `POST /trades/{id}/cancellation` | Cancel |\n| `GET /trades/{id}/audit` | Audit |\n| `GET /positions` | Positions |\n\n## Next\n'
 const named = (checks: DocCheck[], pattern: RegExp): DocCheck | undefined => checks.find((check) => pattern.test(check.name))
 
-async function check(readme: string, extra: { setup?: string; architecture?: string; totals?: { server?: number; client?: number } } = {}): Promise<DocCheck[]> {
+async function check(readme: string, extra: { setup?: string; architecture?: string; knownIssues?: string; roadmap?: string; totals?: { server?: number; client?: number } } = {}): Promise<DocCheck[]> {
   return documentationChecks({
     root,
-    documents: { 'README.md': readme, 'docs/setup.md': extra.setup ?? '', 'docs/architecture.md': extra.architecture ?? '' },
-    uiLabels: ['Apply', 'Positions & Trade Details'],
+    documents: {
+      'README.md': readme, 'docs/setup.md': extra.setup ?? '', 'docs/architecture.md': extra.architecture ?? '',
+      'docs/known-issues.md': extra.knownIssues ?? '', 'docs/roadmap.md': extra.roadmap ?? '',
+    },
+    uiLabels: ['Clear All Filters', 'Positions & Trade Details'],
     ...(extra.totals === undefined ? {} : { testTotals: extra.totals }),
   })
 }
 
 describe('documentation checks: the API', () => {
   it('passes when README documents exactly the registered routes, and the contracts match OpenAPI', async () => {
-    const checks = await check(`${API_TABLE}Apply, Positions & Trade Details.`)
+    const checks = await check(`${API_TABLE}Clear All Filters, Positions & Trade Details.`)
 
     expect(named(checks, /^API endpoints: all 7 documented/)?.status).toBe('PASS')
     expect(named(checks, /^API endpoints: all 7 registered/)?.status).toBe('PASS')
@@ -94,12 +97,27 @@ describe('documentation checks: commands, labels, links', () => {
     expect(named(await check(`${API_TABLE}\`npm run check:all\`, \`npm run check:docs\`, \`npm run test -w client\``), /^Commands/)?.status).toBe('PASS')
   })
 
+  it('reads known issues and the roadmap: a missing document, a bad command and a missing link each fail', async () => {
+    const missing = await documentationChecks({
+      root,
+      documents: { 'README.md': API_TABLE, 'docs/setup.md': '', 'docs/architecture.md': '' },
+      uiLabels: ['Clear All Filters', 'Positions & Trade Details'],
+    })
+    expect(named(missing, /^Document docs\/known-issues\.md$/)).toMatchObject({ status: 'FAIL', detail: 'missing' })
+    expect(named(missing, /^Document docs\/roadmap\.md$/)).toMatchObject({ status: 'FAIL', detail: 'missing' })
+
+    expect(named(await check(API_TABLE, { knownIssues: 'Run `npm run review:99`.' }), /^Commands documented but not defined/))
+      .toMatchObject({ status: 'FAIL', detail: 'npm run review:99 (docs/known-issues.md)' })
+    expect(named(await check(API_TABLE, { roadmap: '[gone](docs/missing.md)' }), /^Links/))
+      .toMatchObject({ status: 'FAIL', detail: 'docs/missing.md (linked from docs/roadmap.md)' })
+  })
+
   it('reports a UI label the page no longer shows, and one the documents no longer quote', async () => {
-    writeFileSync(join(root, 'client/src/components/Page.vue'), '<template><button>Apply filters</button></template>\n')
+    writeFileSync(join(root, 'client/src/components/Page.vue'), '<template><button>Clear filters</button><!-- Clear All Filters --></template>\n')
 
-    const failed = named(await check(`${API_TABLE}Choose Apply.`), /^UI labels out of date/)
+    const failed = named(await check(`${API_TABLE}Choose Clear All Filters.`), /^UI labels out of date/)
 
-    expect(failed?.detail).toBe('"Positions & Trade Details": in README, but not in client/src\n"Positions & Trade Details": no longer in README; update UI_LABELS in server/scripts/docs-check.ts')
+    expect(failed?.detail).toBe('"Clear All Filters": in README, but not in client/src\n"Positions & Trade Details": in README, but not in client/src\n"Positions & Trade Details": no longer in README; update UI_LABELS in server/scripts/docs-check.ts')
   })
 
   it('reports a linked file or screenshot that does not exist, and ignores URLs and anchors', async () => {
@@ -113,9 +131,9 @@ describe('documentation checks: commands, labels, links', () => {
 
 describe('documentation checks: business rules', () => {
   it('passes when each stated value matches the code, with statements wrapped across lines', () => {
-    const documents = { 'README.md': '', 'docs/setup.md': '', 'docs/architecture.md': '' } as Record<string, string>
+    const documents = { 'README.md': '', 'docs/setup.md': '', 'docs/architecture.md': '', 'docs/known-issues.md': '', 'docs/roadmap.md': '' } as Record<string, string>
     // Each rule's statement, written as the real documents write it, from the values the code enforces.
-    const real = Object.fromEntries(['README.md', 'docs/setup.md', 'docs/architecture.md'].map((path) => [path, readFileSync(join(REPOSITORY_ROOT, path), 'utf8')]))
+    const real = Object.fromEntries(['README.md', 'docs/setup.md', 'docs/architecture.md', 'docs/known-issues.md', 'docs/roadmap.md'].map((path) => [path, readFileSync(join(REPOSITORY_ROOT, path), 'utf8')]))
 
     expect(ruleChecks(real)[0]?.status).toBe('PASS')
     expect(ruleChecks(documents)[0]?.status).toBe('FAIL')

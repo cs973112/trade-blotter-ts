@@ -138,36 +138,38 @@ describe('Positions & Trade Details: the master grid', () => {
     expect(new Set(details(page).findAll('tbody td.cell-symbol').map((cell) => cell.text()))).toEqual(new Set(['MS']))
   })
 
-  it('chooses with the keyboard: arrows, Home and End move between rows, Enter and Space choose', async () => {
+  it('chooses with the keyboard: arrows, Home and End move between rows and select the row they land on', async () => {
     const { server, page } = await openDetails()
 
     symbolCell(page, 'MS').element.focus()
     await symbolCell(page, 'MS').trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
     expect(document.activeElement).toBe(symbolCell(page, 'MSFT').element)
     expect(symbolCell(page, 'MSFT').attributes('tabindex')).toBe('0')
     expect(symbolCell(page, 'MS').attributes('tabindex')).toBe('-1')
-    expect(detailRequests(server)).toEqual([])
-
-    await symbolCell(page, 'MSFT').trigger('keydown', { key: 'Enter' })
-    await flushPromises()
     expect(row(page, 'MSFT').attributes('aria-selected')).toBe('true')
 
     await symbolCell(page, 'MSFT').trigger('keydown', { key: 'End' })
-    expect(document.activeElement).toBe(symbolCell(page, 'MSTR').element)
-    await symbolCell(page, 'MSTR').trigger('keydown', { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(symbolCell(page, 'MSTR').element)
-    await symbolCell(page, 'MSTR').trigger('keydown', { key: ' ' })
     await flushPromises()
+    expect(document.activeElement).toBe(symbolCell(page, 'MSTR').element)
+    expect(row(page, 'MSTR').attributes('aria-selected')).toBe('true')
+    await symbolCell(page, 'MSTR').trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    expect(document.activeElement).toBe(symbolCell(page, 'MSTR').element)
     await symbolCell(page, 'MSTR').trigger('keydown', { key: 'Home' })
+    await flushPromises()
     expect(document.activeElement).toBe(symbolCell(page, 'MS').element)
+    expect(row(page, 'MS').attributes('aria-selected')).toBe('true')
     await symbolCell(page, 'MS').trigger('keydown', { key: 'ArrowUp' })
+    await flushPromises()
     expect(document.activeElement).toBe(symbolCell(page, 'MS').element)
 
     expect(detailRequests(server)).toEqual([
       '/trades/page?symbol=MSFT&symbolMatch=exact&page=1&pageSize=25',
       '/trades/page?symbol=MSTR&symbolMatch=exact&page=1&pageSize=25',
+      '/trades/page?symbol=MS&symbolMatch=exact&page=1&pageSize=25',
     ])
-    expect(master(page).findAll('tbody tr[aria-selected="true"]').map((tableRow) => tableRow.find('th').text())).toEqual(['MSTR'])
+    expect(master(page).findAll('tbody tr[aria-selected="true"]').map((tableRow) => tableRow.find('th').text())).toEqual(['MS'])
   })
 
   it('loads nothing when the position already chosen is chosen again, by pointer or keyboard', async () => {
@@ -209,6 +211,18 @@ describe('Positions & Trade Details: the trades', () => {
     expect(details(page).find('nav.pager .pager-range').text()).toBe('1–50 of 60 trades')
   })
 
+  it.each([['Side', 'side'], ['Status', 'status'], ['Notional', 'notional']])(
+    'sorts Trade Details by %s on the server', async (label, field) => {
+      const { server, page } = await openDetails()
+      await choose(page, 'MS')
+      await details(page).findAll('thead th button.sort-button').find((button) => button.text().startsWith(label))?.trigger('click')
+      await flushPromises()
+      const direction = field === 'createdAt' || field === 'updatedAt' ? 'desc' : 'asc'
+      expect(detailRequests(server).at(-1)).toBe(`/trades/page?symbol=MS&symbolMatch=exact&sortBy=${field}&sortDirection=${direction}&page=1&pageSize=25`)
+      expect(details(page).find('th[aria-sort]').text()).toContain(label)
+    },
+  )
+
   it('starts again at page 1 for another position, keeping the sort and page size', async () => {
     const { server, page } = await openDetails()
     await choose(page, 'MS')
@@ -224,7 +238,7 @@ describe('Positions & Trade Details: the trades', () => {
     expect(details(page).find('nav.pager .pager-position').text()).toBe('Page 1 of 1')
   })
 
-  it('shows prices and notionals to 2 places, half to even, the exact value kept; quantities exact; the summary\'s average cost too, its exact value shown only with Exact values', async () => {
+  it('shows quantities, prices and notionals to 2 places, half to even, the exact value kept; the summary\'s average cost too, its exact value shown only with Exact values', async () => {
     const { page } = await openDetails()
     await choose(page, 'MS')
 
@@ -232,10 +246,10 @@ describe('Positions & Trade Details: the trades', () => {
       'Actions', 'Executed at', 'Side', 'Status', 'Quantity', 'Price', 'Notional',
     ])
     const [first, second] = detailRows(page)
-    // The Actions cell holds the edit and History icons, with no text; then the execution time.
+    // The Actions cell holds the Trade Details and Copy Trade ID icons, with no text; then the execution time.
     expect(first?.[0]).toBe('')
-    expect(first?.slice(2)).toEqual(['Buy', 'Executed', '0.0000000001', '90.12, exactly 90.125', '0.00, exactly 0.0000000090125'])
-    expect(second?.slice(2)).toEqual(['Sell', 'Executed', '1', '90.14, exactly 90.135', '90.14, exactly 90.135'])
+    expect(first?.slice(2)).toEqual(['Buy', 'Executed', '0.00, exactly 0.0000000001', '90.12, exactly 90.125', '0.00, exactly 0.0000000090125'])
+    expect(second?.slice(2)).toEqual(['Sell', 'Executed', '1.00', '90.14, exactly 90.135', '90.14, exactly 90.135'])
     expect(details(page).find('td.price .money').attributes('title')).toBe('Exactly 90.125')
     const cost = () => details(page).find('.position-summary dd.average-cost')
     // What a sighted user reads: the text without what only screen readers get.
@@ -276,6 +290,26 @@ describe('Positions & Trade Details: the trades', () => {
     expect(details(page).find('.trade-count').text()).toBe('1 trade')
     expect(detailRows(page)).toHaveLength(1)
     expect(details(page).find('tbody tr td.price').text()).toBe('90.12, exactly 90.125')
+  })
+
+  it('drops a late answer after the selection was cleared: the previous position\'s trades do not come back', async () => {
+    const { server, page } = await openDetails()
+    let releaseMs: (response: FakeResponse) => void = () => undefined
+    server.set('GET /trades/page', (body, url) => url.includes('symbol=MS&')
+      ? new Promise<FakeResponse>((resolve) => { releaseMs = resolve })
+      : tradesRoute(body, url))
+
+    await choose(page, 'MS')
+    expect(details(page).text()).toContain('Loading trades for MS…')
+    await master(page).find('#master-symbol-search').setValue('MSTR')
+    await flushPromises()
+    expect(details(page).find('h2').text()).toBe('Trade Details')
+    releaseMs(tradesRoute(undefined, '/trades/page?symbol=MS&symbolMatch=exact&page=1&pageSize=25'))
+    await flushPromises()
+
+    expect(details(page).find('h2').text()).toBe('Trade Details')
+    expect(details(page).text()).toContain('Choose a position to see the trades that make it up.')
+    expect(details(page).find('table').exists()).toBe(false)
   })
 
   it('never shows the previous position\'s trades under the new one\'s name while they load', async () => {
@@ -380,7 +414,7 @@ describe('Positions & Trade Details: the trades', () => {
     ])
   })
 
-  it('says when the chosen position is no longer open, and still lists its trades', async () => {
+  it('clears the chosen position and its trades when that position is no longer open', async () => {
     const { server, page } = await openDetails()
     await choose(page, 'MSFT')
     server.set('GET /positions', json('[{"symbol":"MS","netQuantity":60,"averageCost":90.125,"executedNetQuantity":60,"pendingNetQuantity":0,"projectedNetQuantity":60}]'))
@@ -388,8 +422,9 @@ describe('Positions & Trade Details: the trades', () => {
     await master(page).find('button.refresh-positions').trigger('click')
     await flushPromises()
 
-    expect(details(page).text()).toContain('MSFT is no longer an open position; its trades are still listed.')
-    expect(detailRows(page)).toHaveLength(3)
+    expect(details(page).text()).toContain('Choose a position to see the trades that make it up.')
+    expect(details(page).find('h2').text()).toBe('Trade Details')
+    expect(detailRows(page)).toHaveLength(0)
   })
 })
 

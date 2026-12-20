@@ -210,7 +210,7 @@ describe('API: GET /trades invalid parameters', () => {
     `${name} must be an RFC 3339 date-time with Z or an offset, such as 2026-01-01T09:00:00Z; write + in an offset as %2B.`
 
   it('answers with an invalid-query problem naming every invalid parameter, in parameter order', async () => {
-    const response = await get('/trades?sortDirection=up&sortBy=notional&executedTo=2026-01-01&executedFrom=yesterday&side=hold')
+    const response = await get('/trades?sortDirection=up&sortBy=Notional&executedTo=2026-01-01&executedFrom=yesterday&side=hold')
 
     expect(response.statusCode).toBe(400)
     expect(response.headers['content-type']).toBe(PROBLEM_TYPE)
@@ -223,7 +223,7 @@ describe('API: GET /trades invalid parameters', () => {
         side: ['side must be Buy or Sell.'],
         executedFrom: [TIMESTAMP_MESSAGE('executedFrom')],
         executedTo: [TIMESTAMP_MESSAGE('executedTo')],
-        sortBy: ['sortBy must be one of executedAt, symbol, quantity, price.'],
+        sortBy: ['sortBy must be one of executedAt, symbol, quantity, price, side, status, notional, createdAt, updatedAt, bookingSequence, id.'],
         sortDirection: ['sortDirection must be one of asc, desc.'],
       },
     }))

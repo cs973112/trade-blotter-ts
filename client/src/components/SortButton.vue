@@ -12,7 +12,7 @@ defineEmits<{ sort: [field: SortField] }>()
 
 <template>
   <button type="button" class="sort-button" @click="$emit('sort', field)">
-    {{ label }}<span class="sort-indicator" aria-hidden="true">{{ sortIndicator(shown, field) }}</span><span
+    <span class="column-label">{{ label }}</span><span class="sort-indicator" aria-hidden="true">{{ sortIndicator(shown, field) }}</span><span
       class="visually-hidden"
     >, {{ sortAction(current, field) }}</span>
   </button>

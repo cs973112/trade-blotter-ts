@@ -167,10 +167,10 @@ export const ListTradesQuery = Type.Object({
   )),
   sortBy: Type.Optional(Type.Enum(TRADE_SORT_FIELDS, {
     default: DEFAULT_TRADE_SORT.field,
-    description: 'The field to sort by, exactly as written. Symbols sort by Unicode code point; quantity and price by exact ' +
+    description: 'The field to sort by, exactly as written. Symbols sort by Unicode code point; quantity, price and notional by exact ' +
       'numeric value. Ties are broken by executedAt, then bookingSequence, in the same direction. A trade without an execution ' +
       'time sorts before every executed trade in ascending order and after them in descending order, ordered among such trades ' +
-      'by bookingSequence.',
+      'by bookingSequence. Notional is quantity × price and is ordered in memory from the matching rows, without a stored column.',
   })),
   sortDirection: Type.Optional(Type.Enum(SORT_DIRECTIONS, {
     default: DEFAULT_TRADE_SORT.direction,

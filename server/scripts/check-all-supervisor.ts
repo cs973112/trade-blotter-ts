@@ -1,17 +1,18 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { CHECK_ALL_PORTS, messageOf, ownedStillRunning, stackOf, STEP_DEADLINES_MS, writeFileAtomic, type CheckAllSummary, type Mode, type UnexpectedError } from './check-all.ts'
-import { sha256, WORKER_FILES, type WorkerConfig, type WorkerFatal, type WorkerState } from './check-all-worker.ts'
+import { CHECK_ALL_PORTS, messageOf, ownedStillRunning, scaledStepDeadlines, scaleMs, stackOf, writeFileAtomic, type CheckAllSummary, type Mode, type UnexpectedError } from './check-all-impl.ts'
+import { sha256, WORKER_FILES, type WorkerConfig, type WorkerFatal, type WorkerState } from './check-all-worker-impl.ts'
 import { readState, REPOSITORY_ROOT, terminateOwned } from './lifecycle.ts'
 import { processesMentioning, type MentioningProcess } from './process-probe.ts'
 import { EXIT, Report, reviewContext, type Status } from './review-context.ts'
 import { newRunId, STEP_IDS, type StepId } from './review-run.ts'
 import { stepStop, type StepDependencies } from './review-steps.ts'
-import { STEPS } from './review.ts'
-import type { Protection } from './trade-data.ts'
+import { STEPS } from './review-impl.ts'
+import type { Protection } from './trade-data-impl.ts'
 
 /**
  * The check:all supervisor: npm run check:all runs this (check-all-main.ts), and it runs nothing of
@@ -41,7 +42,7 @@ export const GRACE_MS = 5 * 60_000
 /** How long the worker has to be confirmed gone after it is told to stop. */
 export const WORKER_STOP_MS = 15_000
 /** How long the clean-up after a crash may take: step 07's own deadline. */
-export const CLEANUP_DEADLINE_MS = STEP_DEADLINES_MS['07']
+export const CLEANUP_DEADLINE_MS = scaledStepDeadlines(1)['07']
 /** A phase the worker reports with no limit the supervisor knows may take at most this. */
 const LONGEST_OTHER_PHASE_MS = 30 * 60_000
 const POLL_MS = 1_000
@@ -56,6 +57,7 @@ export interface SignalSource {
 export interface SuperviseOptions {
   readonly mode?: Mode
   readonly verbose?: boolean
+  readonly deadlineScale?: number
   readonly baseDir?: string
   readonly runId?: string
   readonly ports?: WorkerConfig['ports']
@@ -250,6 +252,7 @@ export async function superviseCheckAll(options: SuperviseOptions = {}): Promise
   const config: WorkerConfig = {
     runId, workerToken: randomUUID(), baseDir, mode, verbose: options.verbose ?? false,
     ports: options.ports ?? { benchmark: [...CHECK_ALL_PORTS.benchmark], scratch: [...CHECK_ALL_PORTS.scratch] },
+    deadlineScale: options.deadlineScale ?? 1,
     ...(options.counts === undefined ? {} : { counts: options.counts }),
     ...(options.protection === undefined ? {} : { protection: options.protection }),
     ...(options.stepDeadlinesMs === undefined ? {} : { stepDeadlinesMs: options.stepDeadlinesMs }),
@@ -259,14 +262,17 @@ export async function superviseCheckAll(options: SuperviseOptions = {}): Promise
   const print = options.print ?? ((line: string) => { process.stdout.write(`${line}\n`) })
   const printError = options.printError ?? ((text: string) => { process.stderr.write(text) })
   const signals: SignalSource = options.signals ?? process
-  const graceMs = options.graceMs ?? GRACE_MS
-  const deadlines: Record<StepId, number> = { ...STEP_DEADLINES_MS, ...options.stepDeadlinesMs }
+  const deadlineScale = options.deadlineScale ?? 1
+  const graceMs = options.graceMs ?? scaleMs(GRACE_MS, deadlineScale)
+  const deadlines: Record<StepId, number> = { ...scaledStepDeadlines(deadlineScale), ...options.stepDeadlinesMs }
+  const longestOtherPhaseMs = scaleMs(LONGEST_OTHER_PHASE_MS, deadlineScale)
   const stderrLog = join(runDir, WORKER_FILES.stderr)
 
   // The worker.
   const worker = options.worker ?? { script: join(import.meta.dirname, 'check-all-worker.ts') }
   const output = options.output ?? 'inherit'
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', worker.script, ...(worker.args ?? []), '--config', configPath], {
+  // --import runs the runtime gate before the worker loads node:sqlite.
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', pathToFileURL(join(import.meta.dirname, 'require-runtime.ts')).href, worker.script, ...(worker.args ?? []), '--config', configPath], {
     cwd: REPOSITORY_ROOT, env: process.env, stdio: ['ignore', output === 'inherit' ? 'inherit' : 'pipe', 'pipe'], windowsHide: true,
   })
   options.onWorker?.(child)
@@ -315,7 +321,7 @@ export async function superviseCheckAll(options: SuperviseOptions = {}): Promise
 
   // Hard deadlines, from the phase the worker reports.
   const statePath = join(runDir, WORKER_FILES.state)
-  let seen: { key: string; label: string; limitMs: number; since: number } = { key: '', label: 'starting the worker', limitMs: LONGEST_OTHER_PHASE_MS, since: Date.now() }
+  let seen: { key: string; label: string; limitMs: number; since: number } = { key: '', label: 'starting the worker', limitMs: longestOtherPhaseMs, since: Date.now() }
   let watch: NodeJS.Timeout | undefined
   const overdue = new Promise<Ending>((resolve) => {
     watch = setInterval(() => {
@@ -324,7 +330,7 @@ export async function superviseCheckAll(options: SuperviseOptions = {}): Promise
         const key = `${state.phase.label}|${state.phase.startedAt}|${state.phase.detail ?? ''}`
         if (key !== seen.key) {
           const limitMs = state.phase.step !== undefined && (STEP_IDS as readonly string[]).includes(state.phase.step) ? deadlines[state.phase.step]
-            : Math.min(state.phase.limitMs, LONGEST_OTHER_PHASE_MS)
+            : Math.min(state.phase.limitMs, longestOtherPhaseMs)
           seen = { key, label: state.phase.label, limitMs, since: Date.now() }
         }
       }
@@ -430,7 +436,7 @@ export async function superviseCheckAll(options: SuperviseOptions = {}): Promise
     if (confirmedStopped) {
       cleanup.ran = true
       const report = new Report((line) => { try { appendFileSync(cleanupLog, `${line}\n`) } catch { /* the lines are kept below */ } })
-      const deadlineMs = options.cleanupDeadlineMs ?? CLEANUP_DEADLINE_MS
+      const deadlineMs = options.cleanupDeadlineMs ?? scaleMs(CLEANUP_DEADLINE_MS, deadlineScale)
       let timer: NodeJS.Timeout | undefined
       try {
         const outcome = await Promise.race([

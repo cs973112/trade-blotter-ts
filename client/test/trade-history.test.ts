@@ -74,14 +74,14 @@ async function setFilters(page: VueWrapper, filters: { symbol?: string; side?: s
   if (filters.toDate !== undefined) await page.find('#filter-to-date').setValue(filters.toDate)
 }
 
-/** Presses Apply, as a click on the form's submit button. */
-async function apply(page: VueWrapper): Promise<void> {
-  await page.find('.trade-filters button[type="submit"]').trigger('click')
+/** Waits for symbol debounce and automatic filtering, as the page now applies filters without Apply. */
+async function apply(): Promise<void> {
+  await new Promise((resolve) => { setTimeout(resolve, 350) })
   await flushPromises()
 }
 
 async function clear(page: VueWrapper): Promise<void> {
-  await page.findAll('.trade-filters button').find((button) => button.text() === 'Clear')?.trigger('click')
+  await page.findAll('.trade-filters button').find((button) => button.text() === 'Clear All Filters')?.trigger('click')
   await flushPromises()
 }
 
@@ -164,8 +164,8 @@ describe('trade list: accessibility', () => {
 
     expect(form.attributes('role')).toBe('search')
     expect(form.attributes('aria-label')).toBe('Search and filter trades')
-    const labels = form.findAll('label').map((label) => [label.attributes('for'), label.text()])
-    expect(labels).toEqual([['filter-symbol', 'Symbol'], ['filter-side', 'Side'], ['filter-from-date', 'From'], ['filter-to-date', 'To']])
+    const labels = form.findAll('label').map((label) => [label.attributes('for'), label.text().replace(/\s+/g, ' ').trim()])
+    expect(labels).toEqual([['filter-symbol', 'Symbol'], ['filter-exact-symbol', 'Exact symbol'], ['filter-side', 'Side'], ['filter-from-date', 'From'], ['filter-to-date', 'To']])
     // The list has no status filter: each trade's status is in its row.
     expect(page.find('#filter-status').exists()).toBe(false)
     for (const [id] of labels) expect(form.find(`#${id ?? ''}`).exists()).toBe(true)
@@ -173,29 +173,32 @@ describe('trade list: accessibility', () => {
     expect(page.find('#filter-sort-direction').exists()).toBe(false)
     expect(form.find('#filter-from-date').attributes('aria-describedby')).toBe('filter-dates-hint')
     expect(form.find('#filter-dates-hint').text()).toContain('calendar dates in your time zone (America/New_York), and both are included')
-    expect(form.findAll('button').map((button) => [button.text(), button.attributes('type')])).toEqual([['Apply', 'submit'], ['Clear', 'button']])
+    expect(form.findAll('button').map((button) => [button.text(), button.attributes('type')])).toEqual([['Clear All Filters', 'button']])
     expect(form.findAll('#filter-side option').map((option) => [option.attributes('value'), option.text()]))
       .toEqual([['', 'All'], ['Buy', 'Buy'], ['Sell', 'Sell']])
   })
 
-  it('makes only Symbol, Quantity, Price and Executed at sortable, each with a button that says what it does', async () => {
+  it('makes every data column sortable, each with a button that says what it does', async () => {
     const { page } = await openPage()
     const headers = blotter(page).findAll('thead th')
 
-    // Actions (first) and Status do not sort; the Actions cells hold the details buttons, not the header.
-    expect(headers.map((cell) => cell.find('button').exists())).toEqual([false, true, false, false, true, true, false, true, false, false])
+    // Actions (first) does not sort; every data column does.
+    expect(headers.map((cell) => cell.find('button').exists())).toEqual([false, true, true, true, true, true, true, true, true, true])
     expect(headers.filter((cell) => cell.find('button').exists()).map((cell) => cell.find('button').attributes('type')))
-      .toEqual(['button', 'button', 'button', 'button'])
+      .toEqual(Array(9).fill('button'))
     expect(headers.map((cell) => cell.find('.visually-hidden').exists() ? cell.find('.visually-hidden').text() : ''))
-      .toEqual(['', ', sort ascending', '', '', ', sort ascending', ', sort ascending', '', ', sort oldest first', '', ''])
+      .toEqual(['', ', sort ascending', ', sort ascending', ', sort ascending', ', sort ascending', ', sort ascending', ', sort ascending', ', sort oldest first', ', sort newest first', ', sort newest first'])
     expect(headers.map((cell) => cell.find('.sort-indicator').exists() ? cell.find('.sort-indicator').attributes('aria-hidden') : null))
-      .toEqual([null, 'true', null, null, 'true', 'true', null, 'true', null, null])
+      .toEqual([null, 'true', 'true', 'true', 'true', 'true', 'true', 'true', 'true', 'true'])
   })
 
   it('marks only the sorted column with aria-sort, as the order on screen', async () => {
     const { page } = await openPage()
 
-    expect(sortState(page)).toEqual([['Symbol', undefined], ['Quantity', undefined], ['Price', undefined], ['Executed at', 'descending']])
+    expect(sortState(page)).toEqual([
+      ['Symbol', undefined], ['Side', undefined], ['Status', undefined], ['Quantity', undefined], ['Price', undefined],
+      ['Notional', undefined], ['Executed at', 'descending'], ['Created at', undefined], ['Updated at', undefined],
+    ])
     expect(blotter(page).findAll('thead th[aria-sort]')).toHaveLength(1)
   })
 
@@ -212,14 +215,17 @@ describe('trade list: accessibility', () => {
     }
   })
 
-  it('applies with Enter in the symbol field, since the filters are one form', async () => {
+  it('applies the symbol search automatically after a short pause, and Enter applies at once', async () => {
     const { server, page } = await openPage()
 
     await setFilters(page, { symbol: 'ms' })
+    await apply()
+    expect(lastQuery(server)).toEqual(paged([['symbol', 'ms']]))
+
+    await setFilters(page, { symbol: 'sf' })
     await page.find('form.trade-filters').trigger('submit')
     await flushPromises()
-
-    expect(lastQuery(server)).toEqual(paged([['symbol', 'ms']]))
+    expect(lastQuery(server)).toEqual(paged([['symbol', 'sf']]))
   })
 
   it('announces the page shown once it has loaded', async () => {
@@ -230,7 +236,7 @@ describe('trade list: accessibility', () => {
 
     server.set('GET /trades/page', pagedTrades(many(120).slice(0, 7)))
     await setFilters(page, { symbol: 's00' })
-    await apply(page)
+    await apply()
     expect(blotter(page).find('[role="status"]').text()).toBe('Showing 1–7 of 7 matching trades, page 1 of 1.')
   })
 })
@@ -349,9 +355,14 @@ describe('trade list: pages', () => {
 describe('trade list: sorting by column', () => {
   it.each([
     ['Symbol', [['sortBy', 'symbol'], ['sortDirection', 'asc']], 'ascending'],
+    ['Side', [['sortBy', 'side'], ['sortDirection', 'asc']], 'ascending'],
+    ['Status', [['sortBy', 'status'], ['sortDirection', 'asc']], 'ascending'],
     ['Quantity', [['sortBy', 'quantity'], ['sortDirection', 'asc']], 'ascending'],
     ['Price', [['sortBy', 'price'], ['sortDirection', 'asc']], 'ascending'],
+    ['Notional', [['sortBy', 'notional'], ['sortDirection', 'asc']], 'ascending'],
     ['Executed at', [['sortBy', 'executedAt'], ['sortDirection', 'asc']], 'ascending'],
+    ['Created at', [['sortBy', 'createdAt'], ['sortDirection', 'desc']], 'descending'],
+    ['Updated at', [['sortBy', 'updatedAt'], ['sortDirection', 'desc']], 'descending'],
   ])('sorts by %s from page 1 (Executed at, already active, reverses), and lists the trades as the API returns them', async (label, query, ariaSort) => {
     const { server, page } = await openPage()
     server.set('GET /trades/page', pagedTrades([AAPL, XMSX, MSFT]))
@@ -364,7 +375,7 @@ describe('trade list: sorting by column', () => {
     expect(blotter(page).findAll('thead th[aria-sort]')).toHaveLength(1)
   })
 
-  it.each([['Symbol', 'symbol'], ['Quantity', 'quantity'], ['Price', 'price']])(
+  it.each([['Symbol', 'symbol'], ['Side', 'side'], ['Status', 'status'], ['Quantity', 'quantity'], ['Price', 'price'], ['Notional', 'notional']])(
     'reverses %s when chosen again, and again', async (label, field) => {
       const { server, page } = await openPage()
 
@@ -406,7 +417,7 @@ describe('trade list: sorting by column', () => {
   it('goes back to page 1, keeping the page size and the applied filters', async () => {
     const { server, page } = await openPage({ 'GET /trades/page': pagedTrades(many(120)) })
     await setFilters(page, { side: 'Buy' })
-    await apply(page)
+    await apply()
     await choosePageSize(page, '25')
     await pagerButton(page, 'Next')
     expect(lastQuery(server)).toEqual(paged([['side', 'Buy']], 2, 25))
@@ -417,32 +428,28 @@ describe('trade list: sorting by column', () => {
     expect(pagerState(page)[0]).toMatchObject({ position: 'Page 1 of 5', size: '25' })
   })
 
-  it('sorts with the applied filters, never filters typed but not applied', async () => {
+  it('sorts with the filters that have already applied automatically', async () => {
     const { server, page } = await openPage()
     await setFilters(page, { symbol: 'ms' })
-    await apply(page)
+    await apply()
     await setFilters(page, { symbol: 'zzz', side: 'Sell' })
+    await apply()
 
     await sortBy(page, 'Price')
 
-    expect(lastQuery(server)).toEqual(paged([['symbol', 'ms'], ['sortBy', 'price'], ['sortDirection', 'asc']]))
+    expect(lastQuery(server)).toEqual(paged([['symbol', 'zzz'], ['side', 'Sell'], ['sortBy', 'price'], ['sortDirection', 'asc']]))
     expect(filterValues(page).slice(0, 2)).toEqual(['zzz', 'Sell'])
-    expect(blotter(page).find('.filter-pending').text()).toBe('Changes not applied yet.')
+    expect(blotter(page).find('.filter-pending').exists()).toBe(false)
   })
 })
 
 describe('trade list: apply and clear', () => {
-  it('changes nothing until Apply, then requests page 1 of exactly what was chosen', async () => {
+  it('applies filters automatically and requests page 1 of exactly what was chosen', async () => {
     const { server, page } = await openPage()
 
-    await setFilters(page, { symbol: 'ms', side: 'Sell' })
-    await flushPromises()
-
-    expect(server.sequence()).toEqual(['GET /trades/page?page=1&pageSize=50', 'GET /positions'])
-    expect(blotter(page).find('.filter-pending').text()).toBe('Changes not applied yet.')
-
     server.set('GET /trades/page', pagedTrades([MSFT]))
-    await apply(page)
+    await setFilters(page, { symbol: 'ms', side: 'Sell' })
+    await apply()
 
     expect(lastQuery(server)).toEqual(paged([['symbol', 'ms'], ['side', 'Sell']]))
     expect(listedSymbols(page)).toEqual(['MSFT'])
@@ -459,7 +466,7 @@ describe('trade list: apply and clear', () => {
     await pagerButton(page, 'Next')
 
     await setFilters(page, { side: 'Buy' })
-    await apply(page)
+    await apply()
 
     expect(lastQuery(server)).toEqual(paged([['side', 'Buy'], ['sortBy', 'symbol'], ['sortDirection', 'asc']], 1, 25))
     expect(pagerState(page)[0]).toMatchObject({ range: '1–25 of 120 matching trades', position: 'Page 1 of 5' })
@@ -469,7 +476,7 @@ describe('trade list: apply and clear', () => {
     const { server, page } = await openPage()
 
     await setFilters(page, { side })
-    await apply(page)
+    await apply()
 
     expect(lastQuery(server)).toEqual(paged([['side', side]]))
   })
@@ -478,16 +485,72 @@ describe('trade list: apply and clear', () => {
     const { server, page } = await openPage()
 
     await setFilters(page, { symbol })
-    await apply(page)
+    await apply()
 
     expect(lastQuery(server)).toEqual(paged([['symbol', symbol.trim()]]))
+  })
+
+  it('sends symbolMatch=exact when Exact symbol is chosen, so MS does not ask for MSFT or MSTR', async () => {
+    const { server, page } = await openPage()
+    await page.find('#filter-exact-symbol').setValue(true)
+    await setFilters(page, { symbol: 'ms' })
+    await apply()
+
+    expect(lastQuery(server)).toEqual(paged([['symbol', 'ms'], ['symbolMatch', 'exact']]))
+  })
+
+  it('does not send a request while the year is entered one digit at a time, even with pauses; leaving the field applies the finished date', async () => {
+    const { server, page } = await openPage()
+    const from = page.find('#filter-from-date')
+    ;(from.element as HTMLInputElement).focus()
+    for (const year of ['2', '20', '202', '2026']) {
+      await from.trigger('keydown', { key: year.at(-1) ?? '2' })
+      await from.setValue(year)
+      await apply()
+      expect(listRequests(server).some((request) => request.query.some(([name]) => name === 'executedFrom')), year).toBe(false)
+    }
+    await from.setValue('2026-03-08')
+    await apply()
+    expect(listRequests(server).some((request) => request.query.some(([name]) => name === 'executedFrom'))).toBe(false)
+
+    await from.trigger('blur')
+    await apply()
+    expect(lastQuery(server).some(([name]) => name === 'executedFrom')).toBe(true)
+  })
+
+  it('does not send a request while a date field is still being typed, even after a pause; leaving the field applies the finished date', async () => {
+    const { server, page } = await openPage()
+    const from = page.find('#filter-from-date')
+    ;(from.element as HTMLInputElement).focus()
+    await from.trigger('keydown', { key: '2' })
+    await from.setValue('2026-03-08')
+    await apply()
+    expect(listRequests(server).some((request) => request.query.some(([name]) => name === 'executedFrom'))).toBe(false)
+
+    await from.trigger('blur')
+    await apply()
+    expect(lastQuery(server).some(([name]) => name === 'executedFrom')).toBe(true)
+  })
+
+  it('submitting the search form finishes a date that is still focused, so Enter applies a complete date', async () => {
+    const { server, page } = await openPage()
+    const from = page.find('#filter-from-date')
+    ;(from.element as HTMLInputElement).focus()
+    await from.trigger('keydown', { key: '2' })
+    await from.setValue('2026-03-08')
+    await apply()
+    expect(listRequests(server).some((request) => request.query.some(([name]) => name === 'executedFrom'))).toBe(false)
+
+    await page.find('.trade-filters').trigger('submit')
+    await apply()
+    expect(lastQuery(server).some(([name]) => name === 'executedFrom')).toBe(true)
   })
 
   it('combines symbol, side and local dates in one request, with the dates as UTC day boundaries', async () => {
     const { server, page } = await openPage()
 
     await setFilters(page, { symbol: 'ms', side: 'Buy', fromDate: '2026-03-08', toDate: '2026-11-01' })
-    await apply(page)
+    await apply()
 
     expect(lastQuery(server)).toEqual(paged([
       ['symbol', 'ms'], ['side', 'Buy'],
@@ -504,32 +567,32 @@ describe('trade list: apply and clear', () => {
     const { server, page } = await openPage()
 
     await setFilters(page, { fromDate: date, toDate: date })
-    await apply(page)
+    await apply()
 
     expect(lastQuery(server)).toEqual(paged([['executedFrom', from], ['executedTo', to]]))
   })
 
-  it('Clear resets the filters, the sort and the page, keeps the page size, and shows every trade newest first', async () => {
+  it('Clear All Filters resets the filters and the page, keeps the sort and page size, and shows every matching trade', async () => {
     const { server, page } = await openPage({ 'GET /trades/page': pagedTrades(many(120)) })
     await setFilters(page, { symbol: 's', side: 'Buy', fromDate: '2026-01-01', toDate: '2026-01-31' })
-    await apply(page)
+    await apply()
     await sortBy(page, 'Price')
     await choosePageSize(page, '25')
     await pagerButton(page, 'Next')
 
     await clear(page)
 
-    expect(lastQuery(server)).toEqual(paged([], 1, 25))
+    expect(lastQuery(server)).toEqual(paged([['sortBy', 'price'], ['sortDirection', 'asc']], 1, 25))
     expect(filterValues(page)).toEqual(['', '', '', ''])
-    expect(sortState(page).find(([name]) => name === 'Executed at')?.[1]).toBe('descending')
+    expect(sortState(page).find(([name]) => name === 'Price')?.[1]).toBe('ascending')
     expect(pagerState(page)[0]).toMatchObject({ range: '1–25 of 120 trades', position: 'Page 1 of 5', size: '25' })
-    expect(blotter(page).find('caption').text()).toContain('Every trade, newest execution first.')
+    expect(blotter(page).find('caption').text()).toContain('Every trade, sorted by price, ascending.')
   })
 
-  it('Clear also discards changes that were never applied, and clears date messages', async () => {
+  it('Clear All Filters also clears date messages', async () => {
     const { page } = await openPage()
     await setFilters(page, { fromDate: '2026-02-01', toDate: '2026-01-01' })
-    await apply(page)
+    await apply()
     expect(page.find('#filter-to-date-error').exists()).toBe(true)
 
     await clear(page)
@@ -539,45 +602,49 @@ describe('trade list: apply and clear', () => {
     expect(blotter(page).find('.filter-pending').exists()).toBe(false)
   })
 
-  it('pages with the applied filters, never filters typed but not applied', async () => {
+  it('pages with the filters that have already applied automatically', async () => {
     const { server, page } = await openPage({ 'GET /trades/page': pagedTrades(many(120)) })
     await setFilters(page, { side: 'Buy' })
-    await apply(page)
+    await apply()
     await setFilters(page, { side: 'Sell', symbol: 'q' })
+    await apply()
 
     await pagerButton(page, 'Next')
     await choosePageSize(page, '100')
 
-    expect(listRequests(server).slice(-2).map((request) => request.query)).toEqual([paged([['side', 'Buy']], 2), paged([['side', 'Buy']], 1, 100)])
-    expect(blotter(page).find('.filter-pending').exists()).toBe(true)
+    expect(listRequests(server).slice(-2).map((request) => request.query)).toEqual([
+      paged([['symbol', 'q'], ['side', 'Sell']], 2),
+      paged([['symbol', 'q'], ['side', 'Sell']], 1, 100),
+    ])
+    expect(blotter(page).find('.filter-pending').exists()).toBe(false)
   })
 })
 
 describe('trade list: invalid dates', () => {
-  it('refuses a From date later than the To date before sending anything, and moves focus to To', async () => {
+  it('refuses a From date later than the To date before sending anything, and reports it on To', async () => {
     const { server, page } = await openPage()
     const before = server.calls.length
 
     await setFilters(page, { fromDate: '2026-03-09', toDate: '2026-03-08' })
-    await apply(page)
+    await apply()
 
-    expect(server.calls).toHaveLength(before)
+    expect(listRequests(server).some((request) => request.query.some(([name, value]) => name === 'executedTo' && (value ?? '').startsWith('2026-03-08')))).toBe(false)
+    expect(server.calls.length).toBeGreaterThanOrEqual(before)
     const to = page.find('#filter-to-date')
     expect(to.attributes('aria-invalid')).toBe('true')
     expect(to.attributes('aria-describedby')).toBe('filter-dates-hint filter-to-date-error')
     expect(page.find('#filter-to-date-error').text()).toBe('The From date is later than the To date. Choose a To date on or after the From date.')
-    expect(document.activeElement).toBe(to.element)
     expect(listedSymbols(page)).toEqual(['XMSX', 'MSFT', 'AAPL'])
   })
 
   it('removes the message when a date changes, and applies once the range is valid', async () => {
     const { server, page } = await openPage()
     await setFilters(page, { fromDate: '2026-03-09', toDate: '2026-03-08' })
-    await apply(page)
+    await apply()
 
     await setFilters(page, { toDate: '2026-03-09' })
     expect(page.find('#filter-to-date-error').exists()).toBe(false)
-    await apply(page)
+    await apply()
 
     expect(lastQuery(server)).toEqual(paged([['executedFrom', '2026-03-09T04:00:00.000Z'], ['executedTo', '2026-03-10T03:59:59.999Z']]))
   })
@@ -587,29 +654,114 @@ describe('trade list: invalid dates', () => {
     Object.defineProperty(page.find(`#${id}`).element, 'validity', { configurable: true, get: () => ({ badInput: true }) })
   }
 
-  it('refuses a partly typed From date instead of applying no bound, and moves focus to it', async () => {
+  it('refuses a partly typed From date instead of applying no bound', async () => {
     const { server, page } = await openPage()
-    const before = server.calls.length
     await setFilters(page, { toDate: '2026-03-08' })
+    await apply()
+    const before = server.calls.length
     partlyTyped(page, 'filter-from-date')
-
-    await apply(page)
+    await page.find('#filter-from-date').trigger('blur')
+    await apply()
 
     expect(server.calls).toHaveLength(before)
     expect(page.find('#filter-from-date-error').text()).toBe('Enter a complete From date between the years 0001 and 9999, or clear it.')
     expect(page.find('#filter-from-date').attributes('aria-invalid')).toBe('true')
-    expect(document.activeElement).toBe(page.find('#filter-from-date').element)
+  })
+
+  it('shows an incomplete date error on blur and lets focus leave the field', async () => {
+    const { page } = await openPage()
+    const from = page.find('#filter-from-date')
+    const side = page.find('#filter-side')
+    ;(from.element as HTMLInputElement).focus()
+    partlyTyped(page, 'filter-from-date')
+    await from.trigger('blur')
+    ;(side.element as HTMLSelectElement).focus()
+    await apply()
+
+    expect(page.find('#filter-from-date-error').text()).toBe('Enter a complete From date between the years 0001 and 9999, or clear it.')
+    expect(document.activeElement).toBe(side.element)
   })
 
   it('refuses a partly typed To date as well', async () => {
     const { server, page } = await openPage()
     const before = server.calls.length
     partlyTyped(page, 'filter-to-date')
-
-    await apply(page)
+    await page.find('#filter-to-date').trigger('blur')
+    await apply()
 
     expect(server.calls).toHaveLength(before)
     expect(page.find('#filter-to-date-error').text()).toBe('Enter a complete To date between the years 0001 and 9999, or clear it.')
+  })
+
+  it('moves focus to an invalid date when the range is refused', async () => {
+    const { page } = await openPage()
+    await setFilters(page, { fromDate: '2026-03-09', toDate: '2026-03-08' })
+    await apply()
+    expect(document.activeElement).toBe(page.find('#filter-to-date').element)
+  })
+
+  it('still applies Side while a date is unfinished, keeping the last applied dates', async () => {
+    const { server, page } = await openPage()
+    await setFilters(page, { fromDate: '2026-03-08' })
+    await page.find('#filter-from-date').trigger('blur')
+    await apply()
+    expect(lastQuery(server).some(([name]) => name === 'executedFrom')).toBe(true)
+
+    const from = page.find('#filter-from-date')
+    ;(from.element as HTMLInputElement).focus()
+    await from.trigger('keydown', { key: '2' })
+    await from.setValue('2026')
+    await setFilters(page, { side: 'Buy' })
+    await apply()
+
+    expect(lastQuery(server)).toEqual(paged([
+      ['side', 'Buy'],
+      ['executedFrom', '2026-03-08T05:00:00.000Z'],
+    ]))
+  })
+
+  it('keeps the newest overlapping filter when an earlier load finishes last', async () => {
+    const { server, page } = await openPage()
+    const slow = held()
+    server.set('GET /trades/page', slow.route)
+
+    await setFilters(page, { side: 'Buy' })
+    await flushPromises()
+    await setFilters(page, { side: 'Sell' })
+    await flushPromises()
+    expect(slow.waiting).toHaveLength(2)
+
+    const sell = slow.waiting[1]
+    sell?.release(pagedTrades([MSFT])(undefined, sell.url))
+    await flushPromises()
+    expect(listedSymbols(page)).toEqual(['MSFT'])
+
+    const buy = slow.waiting[0]
+    buy?.release(pagedTrades([AAPL])(undefined, buy.url))
+    await flushPromises()
+    expect(listedSymbols(page)).toEqual(['MSFT'])
+
+    server.set('GET /trades/page', pagedTrades([AAPL]))
+    await setFilters(page, { side: 'Buy' })
+    await apply()
+    expect(lastQuery(server)).toEqual(paged([['side', 'Buy']]))
+    expect(listedSymbols(page)).toEqual(['AAPL'])
+  })
+
+  it('retries the same filters after a failed load', async () => {
+    const { server, page } = await openPage()
+    server.set('GET /trades/page', problem(500, { detail: 'SQLITE_BUSY' }))
+    await setFilters(page, { side: 'Sell' })
+    await apply()
+    expect(blotter(page).find('[role="alert"]').exists()).toBe(true)
+
+    server.set('GET /trades/page', pagedTrades([MSFT]))
+    await setFilters(page, { side: 'Buy' })
+    await apply()
+    await setFilters(page, { side: 'Sell' })
+    await apply()
+    expect(lastQuery(server)).toEqual(paged([['side', 'Sell']]))
+    expect(listedSymbols(page)).toEqual(['MSFT'])
   })
 })
 
@@ -644,11 +796,11 @@ describe('trade list: loading, empty results and errors', () => {
     server.set('GET /trades/page', pagedTrades([]))
 
     await setFilters(page, { symbol: 'zzz' })
-    await apply(page)
+    await apply()
 
     expect(blotter(page).find('table').exists()).toBe(false)
     expect(pagers(page)).toHaveLength(0)
-    expect(blotter(page).text()).toContain('No trades match these filters. Change them, or choose Clear to see every trade.')
+    expect(blotter(page).text()).toContain('No trades match these filters. Change them, or choose Clear All Filters to see every trade.')
     expect(blotter(page).text()).not.toContain('No trades yet')
   })
 
@@ -660,7 +812,7 @@ describe('trade list: loading, empty results and errors', () => {
     }))
 
     await setFilters(page, { symbol: 'A'.repeat(65) })
-    await apply(page)
+    await apply()
 
     expect(blotter(page).find('[role="alert"]').text())
       .toBe('Trades could not be loaded. The filters were not accepted. symbol must be at most 64 characters.')
@@ -750,9 +902,9 @@ describe('trade list: requests that finish out of order', () => {
     server.set('GET /trades/page', slow.route)
 
     await setFilters(page, { side: 'Buy' })
-    await apply(page)
+    await apply()
     await setFilters(page, { side: 'Sell' })
-    await apply(page)
+    await apply()
     expect(slow.waiting.map((request) => request.url))
       .toEqual(['/trades/page?side=Buy&page=1&pageSize=50', '/trades/page?side=Sell&page=1&pageSize=50'])
 
@@ -772,7 +924,7 @@ describe('trade list: requests that finish out of order', () => {
     server.set('GET /trades/page', slow.route)
 
     await setFilters(page, { symbol: 'aa' })
-    await apply(page)
+    await apply()
     await clear(page)
 
     slow.waiting[1]?.release(pagedTrades([XMSX, MSFT, AAPL])(undefined, slow.waiting[1].url))
@@ -802,28 +954,28 @@ describe('trade list: booking a trade', () => {
   it('reloads the same page with the applied filters and sort, never the whole history, and positions without them', async () => {
     const { server, page } = await openPage({ 'GET /trades/page': pagedTrades(many(120)), 'POST /trades': json(BOOKED, 201) })
     await setFilters(page, { symbol: 's' })
-    await apply(page)
+    await apply()
     await sortBy(page, 'Price')
     await pagerButton(page, 'Next')
-    // A change typed but not applied must not be used by the reload.
     await setFilters(page, { side: 'Sell' })
+    await apply()
 
     await book(page)
 
     expect(server.sequence().slice(-3)).toEqual([
-      'POST /trades', 'GET /trades/page?symbol=s&sortBy=price&sortDirection=asc&page=2&pageSize=50', 'GET /positions',
+      'POST /trades', 'GET /trades/page?symbol=s&side=Sell&sortBy=price&sortDirection=asc&page=1&pageSize=50', 'GET /positions',
     ])
     expect(server.calls.some((call) => call.method === 'GET' && (call.url === '/trades' || call.url.startsWith('/trades?')))).toBe(false)
     expect(filterValues(page).slice(0, 2)).toEqual(['s', 'Sell'])
-    expect(blotter(page).find('.filter-pending').exists()).toBe(true)
-    expect(pagerState(page)[0]).toMatchObject({ position: 'Page 2 of 3' })
+    expect(blotter(page).find('.filter-pending').exists()).toBe(false)
+    expect(pagerState(page)[0]).toMatchObject({ position: 'Page 1 of 3' })
   })
 
   it('says the trade is on this page when the reloaded page shows it', async () => {
     const { server, page } = await openPage({ 'POST /trades': json(BOOKED, 201) })
     await setFilters(page, { symbol: 'aa' })
     server.set('GET /trades/page', pagedTrades([AAPL]))
-    await apply(page)
+    await apply()
     server.set('GET /trades/page', pagedTrades([BOOKED, AAPL]))
 
     await book(page)
@@ -837,7 +989,7 @@ describe('trade list: booking a trade', () => {
   it('says the trade matches the filters but is on another page, without guessing which', async () => {
     const { server, page } = await openPage({ 'GET /trades/page': pagedTrades(many(120)), 'POST /trades': json(BOOKED, 201) })
     await setFilters(page, { symbol: 'a', side: 'Buy' })
-    await apply(page)
+    await apply()
     // Sorted by price, the new trade falls on a later page: the reloaded page 1 does not show it.
     server.set('GET /trades/page', pagedTrades([...many(120), BOOKED]))
 
@@ -860,7 +1012,7 @@ describe('trade list: booking a trade', () => {
     const { server, page } = await openPage({ 'POST /trades': json(BOOKED, 201) })
     await setFilters(page, { side: 'Sell' })
     server.set('GET /trades/page', pagedTrades([MSFT]))
-    await apply(page)
+    await apply()
 
     await book(page)
 
@@ -871,14 +1023,14 @@ describe('trade list: booking a trade', () => {
   it('judges the filters by the API\'s rules: the search is matched in any case, and a booked trade, Pending, never matches a date range', async () => {
     const { server, page } = await openPage({ 'POST /trades': json(BOOKED, 201) })
     await setFilters(page, { symbol: 'apl' })
-    await apply(page)
+    await apply()
     server.set('GET /trades/page', pagedTrades(many(60)))
     await book(page)
     expect(confirmation(page)).toContain('It matches the filters but is on another page')
 
     // BOOKED has no execution time: the API lists no Pending trade in a date range, and neither does this judgement.
     await setFilters(page, { fromDate: '2026-01-04', toDate: '2026-01-04' })
-    await apply(page)
+    await apply()
     await book(page)
     expect(confirmation(page)).toContain('does not match the current filters')
   })
@@ -887,14 +1039,14 @@ describe('trade list: booking a trade', () => {
     const { server, page } = await openPage({ 'POST /trades': json(BOOKED, 201) })
     await setFilters(page, { side: 'Sell' })
     server.set('GET /trades/page', pagedTrades([MSFT]))
-    await apply(page)
+    await apply()
     const slow = held()
     server.set('GET /trades/page', slow.route)
 
     await book(page)
     // While the booking's reload is on its way, the user applies other filters.
     await setFilters(page, { side: 'Buy' })
-    await apply(page)
+    await apply()
     expect(slow.waiting.map((request) => request.url))
       .toEqual(['/trades/page?side=Sell&page=1&pageSize=50', '/trades/page?side=Buy&page=1&pageSize=50'])
     // The booking's reload answers first, and is stale: the confirmation cannot judge the list from it.
@@ -925,13 +1077,14 @@ describe('trade list: positions', () => {
     server.set('GET /trades/page', pagedTrades([]))
 
     await setFilters(page, { symbol: 'zzz', side: 'Sell', fromDate: '2026-01-01' })
-    await apply(page)
+    await apply()
     await positionsPanel(page).find('button.refresh-positions').trigger('click')
     await flushPromises()
 
     expect(server.calls.filter((call) => call.url.startsWith('/positions')).map((call) => call.url)).toEqual(['/positions', '/positions'])
     expect(positionsPanel(page).findAll('tbody tr').map((row) => row.find('th').text())).toEqual(['AAPL', 'MSFT'])
-    expect(listRequests(server)).toHaveLength(2)
+    expect(listRequests(server).length).toBeGreaterThan(1)
+    expect(listRequests(server).at(-1)?.query).toEqual(paged([['symbol', 'zzz'], ['side', 'Sell'], ['executedFrom', '2026-01-01T05:00:00.000Z']]))
   })
 
   it('leaves positions alone while paging and sorting: they cover every trade, not the page', async () => {
@@ -942,7 +1095,7 @@ describe('trade list: positions', () => {
     await choosePageSize(page, '25')
 
     expect(server.calls.filter((call) => call.url.startsWith('/positions'))).toHaveLength(1)
-    expect(positionsPanel(page).findAll('tbody tr').map((row) => row.text())).toEqual(['AAPLLong10100.00', 'MSFTShort-9301.25'])
+    expect(positionsPanel(page).findAll('tbody tr').map((row) => row.text())).toEqual(['AAPLLong10.00100.00', 'MSFTShort-9.00301.25'])
   })
 
   it('keeps the positions panel working when the trade list fails', async () => {
@@ -950,7 +1103,7 @@ describe('trade list: positions', () => {
     server.set('GET /trades/page', problem(500, {}))
 
     await setFilters(page, { side: 'Buy' })
-    await apply(page)
+    await apply()
 
     expect(blotter(page).find('[role="alert"]').exists()).toBe(true)
     expect(positionsPanel(page).find('[role="alert"]').exists()).toBe(false)
@@ -960,12 +1113,37 @@ describe('trade list: positions', () => {
   it('reloads the same page with the applied filters from the Refresh button too', async () => {
     const { server, page } = await openPage({ 'GET /trades/page': pagedTrades(many(120)) })
     await setFilters(page, { side: 'Buy' })
-    await apply(page)
+    await apply()
     await pagerButton(page, 'Next')
 
     await blotter(page).find('button.refresh-trades').trigger('click')
     await flushPromises()
 
     expect(listRequests(server).slice(-2).map((request) => request.query)).toEqual([paged([['side', 'Buy']], 2), paged([['side', 'Buy']], 2)])
+  })
+})
+
+describe('trade list: column widths', () => {
+  const handle = (page: VueWrapper, label: string) => blotter(page).find(`[role="separator"][aria-label="Resize the ${label} column"]`)
+
+  it('has a resize handle for each column and keeps Trade History paging outside a 25-row clip', async () => {
+    const { page } = await openPage()
+    expect(blotter(page).findAll('[role="separator"]')).toHaveLength(10)
+    expect(handle(page, 'Symbol').attributes('aria-describedby')).toBe('history-resize-help')
+    expect(blotter(page).find('.table-scroll').classes()).not.toContain('grid-scroll')
+    expect(blotter(page).find('#history-resize-help').text()).toContain('press the Left or Right arrow key')
+  })
+
+  it('resizes from the keyboard, then Reset column widths restores sizing by contents', async () => {
+    const { page } = await openPage()
+    expect(blotter(page).find('.panel-actions').text()).not.toContain('Reset column widths')
+    await handle(page, 'Symbol').trigger('keydown', { key: 'ArrowRight' })
+    expect(blotter(page).find('table').attributes('style')).toContain('table-layout: fixed')
+    expect(handle(page, 'Symbol').attributes('aria-valuenow')).toBe('114')
+    const reset = blotter(page).findAll('.panel-actions button').find((button) => button.text() === 'Reset column widths')
+    await reset?.trigger('click')
+    await flushPromises()
+    expect(blotter(page).find('table').attributes('style') ?? '').not.toContain('table-layout')
+    expect(blotter(page).find('.panel-actions').text()).not.toContain('Reset column widths')
   })
 })

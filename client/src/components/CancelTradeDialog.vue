@@ -4,17 +4,19 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 
 import type { Trade } from '../api/contracts.ts'
 import { checkReason, describeTrade, REASON_MAX_LENGTH, reasonLength } from '../lib/cancellation.ts'
-import { formatDecimal } from '../lib/decimal-text.ts'
 import { useCancellationStore } from '../stores/cancellation.ts'
+import DecimalValue from './DecimalValue.vue'
 import LocalTimestamp from './LocalTimestamp.vue'
 import MoneyValue from './MoneyValue.vue'
 
 /**
  * Cancelling a Pending trade: a modal dialog that asks for the reason and for confirmation. Opened
- * for one trade, it shows that trade; opened for a symbol, it lists the symbol's Pending trades
- * (side, quantity, price, when booked, and id) to choose one from. The rest of the page is inert
- * while it is open (App.vue); Escape or Keep trade closes it and focus returns to what opened it,
- * or, once the trade is cancelled and its button gone, to the outcome reported in that panel.
+ * for a symbol, it lists the symbol's Pending trades (side, quantity, price, when booked, and id)
+ * to choose one from. The first Confirm cancellation asks; the second sends. Dismissing the
+ * confirmation changes nothing. The rest of the page is inert while it is open (App.vue); Escape,
+ * the close button and Keep trade close it, except that during a confirmation they dismiss the
+ * confirmation first. Focus returns to what opened it, or, once the trade is cancelled and its
+ * button gone, to the outcome reported in that panel.
  */
 const cancellation = useCancellationStore()
 const { open, symbol, candidates, more, loading, loadError, submitting, problem, opener, context } = storeToRefs(cancellation)
@@ -22,6 +24,8 @@ const { open, symbol, candidates, more, loading, loadError, submitting, problem,
 const reason = ref('')
 const chosenId = ref('')
 const attempted = ref(false)
+/** Waiting for confirmation; dismissing it changes nothing. */
+const confirming = ref(false)
 
 const dialog = useTemplateRef<HTMLElement>('dialog')
 
@@ -48,6 +52,7 @@ watch(open, async (isOpen) => {
   reason.value = ''
   chosenId.value = ''
   attempted.value = false
+  confirming.value = false
   await nextTick()
   focusFirst()
 })
@@ -71,7 +76,8 @@ function focusFirst(): void {
   target?.focus()
 }
 
-async function confirm(): Promise<void> {
+async function askConfirm(): Promise<void> {
+  if (submitting.value || confirming.value) return
   attempted.value = true
   const trade = chosen.value
   const check = reasonCheck.value
@@ -80,9 +86,32 @@ async function confirm(): Promise<void> {
     dialog.value?.querySelector<HTMLElement>(trade === undefined ? 'input[name="cancel-choice"]' : '#cancel-reason')?.focus()
     return
   }
+  confirming.value = true
+  await nextTick()
+  dialog.value?.querySelector<HTMLElement>('.confirm-dismiss')?.focus()
+}
+
+async function dismissConfirm(): Promise<void> {
+  confirming.value = false
+  await nextTick()
+  dialog.value?.querySelector<HTMLElement>('.confirm-cancellation')?.focus()
+}
+
+async function confirm(): Promise<void> {
+  if (submitting.value || !confirming.value) return
+  attempted.value = true
+  const trade = chosen.value
+  const check = reasonCheck.value
+  if (trade === undefined || !check.ok) {
+    confirming.value = false
+    await nextTick()
+    dialog.value?.querySelector<HTMLElement>(trade === undefined ? 'input[name="cancel-choice"]' : '#cancel-reason')?.focus()
+    return
+  }
   const opened = opener.value
   const where = context.value
   const done = await cancellation.confirm(trade, check.value)
+  confirming.value = false
   await nextTick()
   if (done) {
     returnFocus(opened, `${where}-cancellation-outcome`)
@@ -103,6 +132,11 @@ function returnFocus(element: HTMLElement | null, fallbackId: string): void {
 }
 
 async function close(): Promise<void> {
+  if (submitting.value) return
+  if (confirming.value) {
+    await dismissConfirm()
+    return
+  }
   const opened = opener.value
   const where = context.value
   if (!cancellation.close()) return
@@ -113,6 +147,11 @@ async function close(): Promise<void> {
 function onKey(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.preventDefault()
+    if (submitting.value) return
+    if (confirming.value) {
+      void dismissConfirm()
+      return
+    }
     void close()
     return
   }
@@ -145,20 +184,27 @@ const describedBy = computed(() => ['cancel-reason-hint', reasonError.value === 
       aria-describedby="cancel-dialog-intro"
       @keydown="onKey"
     >
-      <h2 id="cancel-dialog-heading">{{ heading }}</h2>
+      <div class="dialog-heading">
+        <h2 id="cancel-dialog-heading">{{ heading }}</h2>
+        <button type="button" class="dialog-close" aria-label="Close" title="Close" :disabled="submitting" @click="close()">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
       <p id="cancel-dialog-intro" class="hint">
         Cancelling keeps the trade in the history as Cancelled, records who cancelled it (Admin) and why. A Pending trade never
         counted in the Executed net or average cost, so they do not change. It cannot be undone.
       </p>
 
-      <form novalidate @submit.prevent="confirm">
+      <form novalidate @submit.prevent="askConfirm">
         <p v-if="loading" class="state" role="status">Loading the Pending trades in {{ symbol }}…</p>
         <p v-else-if="loadError" class="alert alert-error" role="alert">The Pending trades could not be loaded. {{ loadError }}</p>
         <p v-else-if="candidates.length === 0" class="state" role="status">There are no Pending trades in {{ symbol }} to cancel.</p>
 
         <dl v-else-if="single" class="cancel-trade-summary" aria-label="Trade to cancel">
           <div><dt>Trade</dt><dd>{{ describeTrade(single) }}</dd></div>
-          <div><dt>Quantity</dt><dd class="numeric">{{ formatDecimal(single.quantity) }}</dd></div>
+          <div><dt>Quantity</dt><dd class="numeric"><DecimalValue :value="single.quantity" /></dd></div>
           <div><dt>Price</dt><dd class="numeric"><MoneyValue :value="single.price" /></dd></div>
           <div><dt>Notional</dt><dd class="numeric"><MoneyValue :value="single.notional" /></dd></div>
           <div><dt>Booked</dt><dd><LocalTimestamp :utc="single.createdAt" /></dd></div>
@@ -168,6 +214,7 @@ const describedBy = computed(() => ['cancel-reason-hint', reasonError.value === 
         <fieldset
           v-else
           class="field cancel-choices"
+          :disabled="confirming || submitting"
           :aria-invalid="choiceError !== undefined"
           :aria-describedby="choiceError === undefined ? undefined : 'cancel-choice-error'"
         >
@@ -178,7 +225,7 @@ const describedBy = computed(() => ['cancel-reason-hint', reasonError.value === 
             <span class="cancel-choice-text">
               <span class="side-badge" :class="trade.side === 'Buy' ? 'side-badge-buy' : 'side-badge-sell'">{{ trade.side }}</span>{{ ' ' }}<span
                 class="numeric"
-              >{{ formatDecimal(trade.quantity) }}</span> at <span class="numeric"><MoneyValue :value="trade.price" /></span>,
+              ><DecimalValue :value="trade.quantity" /></span> at <span class="numeric"><MoneyValue :value="trade.price" /></span>,
               booked <LocalTimestamp :utc="trade.createdAt" />,
               <span class="trade-id">ID {{ trade.id }}</span>
             </span>
@@ -195,6 +242,7 @@ const describedBy = computed(() => ['cancel-reason-hint', reasonError.value === 
             name="reason"
             autocomplete="off"
             required
+            :disabled="confirming || submitting"
             :aria-invalid="reasonError !== undefined"
             :aria-describedby="describedBy"
           >
@@ -204,15 +252,27 @@ const describedBy = computed(() => ['cancel-reason-hint', reasonError.value === 
 
         <p v-if="requestError" class="alert alert-error dialog-error" role="alert" tabindex="-1">{{ requestError }}</p>
 
-        <div class="dialog-actions">
+        <div v-if="confirming" class="dialog-confirm" role="group" aria-label="Confirm cancellation">
+          <p>Cancel this Pending trade with the reason given? This cannot be undone.</p>
+          <button
+            type="button"
+            class="button-danger confirm-cancellation-yes"
+            :disabled="!canConfirm"
+            :aria-busy="submitting"
+            @click="confirm()"
+          >
+            {{ submitting ? 'Cancelling…' : 'Confirm cancellation' }}
+          </button>
+          <button type="button" class="button-secondary confirm-dismiss" :disabled="submitting" @click="dismissConfirm()">Keep trade</button>
+        </div>
+        <div v-else class="dialog-actions">
           <button
             v-if="candidates.length > 0 && problem?.final !== true"
             type="submit"
-            class="button-danger"
+            class="button-danger confirm-cancellation"
             :disabled="!canConfirm"
-            :aria-busy="submitting"
           >
-            {{ submitting ? 'Cancelling…' : 'Confirm cancellation' }}
+            Confirm cancellation
           </button>
           <button type="button" class="button-secondary" :disabled="submitting" @click="close()">
             {{ problem?.final === true || candidates.length === 0 ? 'Close' : 'Keep trade' }}

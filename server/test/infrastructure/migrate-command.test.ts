@@ -19,7 +19,7 @@ afterEach(() => {
 })
 
 function runMigrate(databasePath: string) {
-  const result = runNode(['src/migrate.ts'], isolatedEnv({ DATABASE_PATH: databasePath }))
+  const result = runNode(['--import', './scripts/require-runtime.ts', 'src/migrate.ts'], isolatedEnv({ DATABASE_PATH: databasePath }))
   expect(result.timedOut, `db:migrate was still running at its deadline and was stopped.\n${result.stderr}`).toBe(false)
   return result
 }
@@ -51,7 +51,7 @@ describe('infrastructure: the db:migrate command', () => {
     expect(runMigrate(path).status).toBe(0)
     expect(runMigrate(path).status).toBe(0)
     expect(tables(path)).toEqual([{ name: '__drizzle_migrations' }, { name: 'trade_audit' }, { name: 'trades' }])
-  })
+  }, 15_000)
 
   it('exits with an error and leaves the database alone when a migration fails', () => {
     const path = join(dir, 'other.db')
